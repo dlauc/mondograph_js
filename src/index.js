@@ -446,10 +446,11 @@ export class MondoGraph {
   toScreen(x, y) { const v = this._renderer.view; return { x: x * v.scale + v.panX, y: y * v.scale + v.panY }; }
 
   /**
-   * Pan (and zoom out if needed) so that a node is on screen. `inset` is what
-   * covers the graph at its edges, such as an open drawer: {bottom: 280}.
+   * Pan (and zoom out if needed) so that a node, or a list of nodes, is on screen and
+   * clear of the buttons. `inset` is what covers the graph at its edges, such as an
+   * open drawer: {bottom: 280}.
    */
-  reveal(id, inset) { this._reveal([String(id)], inset); }
+  reveal(id, inset) { this._reveal([id].flat().map(String), inset); }
 
   /**
    * How a node is connected to the centre, over the links that are shown:
@@ -554,6 +555,7 @@ export class MondoGraph {
       if (!same && this._centerId != null) this._relayout({ announce: false, view: 'follow' });
     };
     this._watch(fonts, 'loadingdone', check);
+    this._watch(fonts, 'loading', () => fonts.ready?.then(() => check()));      // Safari never says "loadingdone"
     fonts.ready?.then(() => check());
   }
 
@@ -652,7 +654,8 @@ export class MondoGraph {
   /**
    * Lay out the current data, give every node its room, and move there.
    * `view`: 'home' = show it as at the start; 'follow' = keep the reader's
-   * view if they moved it; {hold, was, before} = keep one node still.
+   * view if they moved it; {hold, was, before} = keep one node still;
+   * {look, old, dx, dy} = another window (see _reframe).
    */
   _relayout({ announce, origin = null, view = 'follow' }) {
     const r = this._renderer, { W, H } = r.containerSize;
@@ -858,17 +861,23 @@ export class MondoGraph {
     return b;
   }
 
-  /** Whether the view buttons lie on top of a node. */
-  _covers(v, c) {
+  /** Whether the view buttons lie on top of a node (one of `ids`, if given). */
+  _covers(v, c, ids) {
     for (const [id, s] of this._shapes()) {
+      if (ids && !ids.has(id)) continue;
       const t = this._targets.get(id), x = t.x * v.scale + v.panX, y = (t.y + s.dy) * v.scale + v.panY;
       if (x + s.hw * v.scale > c.x0 && x - s.hw * v.scale < c.x1 && y + s.hh * v.scale > c.y0 && y - s.hh * v.scale < c.y1) return true;
     }
     return false;
   }
 
-  /** The view that shows `box`; `whole` ignores readability. Keeps nodes clear of the buttons where that is possible. */
-  _fitFor(box, whole) {
+  /**
+   * The view that shows `box`; `whole` ignores readability. In order: everything, readable
+   * and clear of the buttons; the same a little smaller; everything, some of it under the
+   * buttons (`covered`); a part, beside the buttons if it is narrow or low enough for that.
+   * What the reader has just `opened` may make the picture a little smaller still.
+   */
+  _fitFor(box, whole, opened) {
     const { W, H } = this._renderer.containerSize, small = W < 560 || H < 460, wall = Math.min(W, H * 1.7) >= 1700;
     const cards = !!this._layoutResult.cards, p = small ? 10 : 18, pad = { l: p, t: p, r: p, b: p };
     const o = {
@@ -876,31 +885,40 @@ export class MondoGraph {
       min: whole ? 0.02 : cards ? (W < 360 ? 0.84 : small ? 0.9 : 0.8) : (small ? 0.86 : 0.7), max: cards ? (wall ? 1.4 : 1.2) : (wall ? 1.7 : 1.4),
       part: whole || small ? undefined : cards ? 0.92 : 0.85,        // what does not fit anyway need not be tiny
     };
-    const v = fitTo(box, o), c = this._controls?.box(W, H);
-    if (!c || !this._covers(v, c)) return v;
-    const clear = (min) => [{ [c.left ? 'l' : 'r']: c.w }, { [c.top ? 't' : 'b']: c.h }]
-      .map(side => fitTo(box, { ...o, min, pad: { ...pad, ...side } }))
-      .filter(x => !this._covers(x, c)).sort((x, y) => y.scale - x.scale);
-    // To show everything uncovered it may even be a little smaller.
-    return clear(o.min * 0.92).find(x => x.whole) ?? (v.whole ? v : clear(o.min)[0] ?? v);
+    const c = this._controls?.box(W, H), free = (v) => !c || !this._covers(v, c), larger = (x, y) => y.scale - x.scale;
+    const v = fitTo(box, o);
+    if (v.whole && free(v)) return v;
+    const less = small ? (opened ? 0.75 : cards ? 0.83 : 0.88) : 0.92, part = o.part ?? o.min;
+    const beside = c ? [{ [c.left ? 'l' : 'r']: c.w }, { [c.top ? 't' : 'b']: c.h }].map(side => ({ ...pad, ...side })) : [];
+    const roomy = beside.filter(q => H - q.t - q.b >= H / 2 && W - q.l - q.r >= W / 2);       // a narrow strip is no window
+    const all = [pad, ...roomy].map(q => fitTo(box, { ...o, min: o.min * less, pad: q })).filter(x => x.whole).sort(larger);
+    if (all.length) return all.find(free) ?? { ...(v.whole ? v : all[0]), covered: true };
+    if (free(v)) return v;
+    // A part: best where nothing comes under the buttons however far the reader scrolls.
+    const room = (q, i) => (i ? (H - q.t - q.b) / (box.y1 - box.y0) : (W - q.l - q.r) / (box.x1 - box.x0));
+    const views = beside.map((q, i) => ({ ...o, pad: q, part: Math.min(part, room(q, i)) })).filter(x => x.part >= part * 0.9)
+      .map(x => fitTo(box, x)).sort(larger);
+    const most = roomy.filter(q => H - q.t - q.b >= H * 0.6);          // less would leave out rows for the sake of one card
+    return [...views, ...most.map(q => fitTo(box, { ...o, pad: q }))].find(free) ?? v;
   }
 
-  _home({ whole = false, animate = true, force = false } = {}) {
+  _home({ whole = false, animate = true, force = false, opened = false } = {}) {
     this._box = this._bounds();
     if (!force && !this._fits()) {
       // A page's own positions are shown where it put them, also after a layout that was fitted.
       if (this._fitted) this._renderer.animateView({ scale: 1, panX: 0, panY: 0 }, animate && this._shown ? 340 : 0);
-      if (this._fitted) this._viewAuto = true;
+      if (this._fitted) { this._viewAuto = true; this._moved = false; }
       this._fitted = false;
       this._syncControls();
       return;
     }
     if (!this._box) return;
-    const v = this._fitFor(this._box, whole);
+    const v = this._fitFor(this._box, whole, opened);
     this._fitted = this._fits();
     this._viewAuto = true;
-    this._wantWhole = whole;
-    this._allShown = v.whole || whole;
+    this._moved = false;
+    this._want = { whole, opened };        // the same again when the content changes
+    this._allShown = (v.whole && !v.covered) || whole;
     this._renderer.animateView({ scale: v.scale, panX: v.panX, panY: v.panY }, animate && this._shown ? 340 : 0);
     this._shown = true;
     this._syncControls();
@@ -909,25 +927,55 @@ export class MondoGraph {
   /** After a layout: where should the view go? See _relayout. */
   _frameView(mode) {
     const r = this._renderer;
+    this._gap = null;
     if (mode === 'home') { this._home(); return; }
-    if (mode === 'resize' && this._viewAuto) { this._home({ whole: this._wantWhole, animate: false }); return; }
+    if (mode.old) { this._reframe(mode); return; }
     if (typeof mode === 'object') {
-      const box = this._box = this._bounds(), at = this._targets.get(mode.hold);
+      const box = this._box = this._bounds(), at = this._sceneNodeById.has(mode.hold) ? this._targets.get(mode.hold) : null;
       if (!box || !at) return;
       // The held node does not move on screen, so the toggle stays under the finger ...
-      const { W, H } = r.containerSize, v = r.view, dx = (at.x - mode.was.x) * v.scale, dy = (at.y - mode.was.y) * v.scale;
-      const seen = box.x0 * v.scale + v.panX - dx >= 0 && box.x1 * v.scale + v.panX - dx <= W && box.y0 * v.scale + v.panY - dy >= 0 && box.y1 * v.scale + v.panY - dy <= H;
+      const { W, H } = r.containerSize, { scale: s, panX, panY } = r.view, to = { scale: s, panX: panX - (at.x - mode.was.x) * s, panY: panY - (at.y - mode.was.y) * s };
+      const c = this._controls?.box(W, H), fresh = new Set(this._scene.nodes.filter(n => !mode.before.has(n.id)).map(n => n.id)), clear = (v) => !c || !this._covers(v, c, fresh);
+      const seen = box.x0 * s + to.panX >= 0 && box.x1 * s + to.panX <= W && box.y0 * s + to.panY >= 0 && box.y1 * s + to.panY <= H && clear(to);
       // ... unless the whole picture was in view and only fits at another place or size.
-      if (!seen && this._viewAuto && this._allShown && this._fits() && this._fitFor(box, false).whole) { this._home(); return; }
+      if (!seen && this._viewAuto && this._allShown && this._fits()) {
+        const v = this._fitFor(box, false, true);
+        if (v.whole && clear(v)) { this._home({ opened: true }); return; }
+      }
       this._shiftWorld(at.x - mode.was.x, at.y - mode.was.y);
       if (seen) return;
-      const fresh = this._scene.nodes.filter(n => !mode.before.has(n.id)).map(n => n.id);
       this._viewAuto = false;
-      if (fresh.length) this._reveal([mode.hold, ...fresh]);
+      if (fresh.size) this._reveal([mode.hold, ...fresh]);
       return;
     }
-    if (this._viewAuto) this._home({ whole: this._wantWhole });
+    if (this._viewAuto) this._home(this._want);
     else this._box = this._bounds();
+  }
+
+  /**
+   * Another window. A view of the reader's own (`look`) keeps its zoom and stays around what they look at;
+   * any other is as at the start, with the chosen node in sight. `old`: where the nodes were, before all moved by (dx, dy).
+   */
+  _reframe({ look, old, dx, dy }) {
+    const r = this._renderer, { W, H } = r.containerSize, box = this._box = this._bounds();
+    const own = look && box && (this._moved || !this._fitFor(box, false).whole), hold = own && look.nodes.find(n => this._sceneNodeById.has(n.id));
+    if (!hold) {
+      this._home({ ...(this._viewAuto && this._want), animate: false });
+      if (this._fits() && this._sceneNodeById.has(this._selectedId)) this._reveal([this._selectedId], {}, 0);
+      return;
+    }
+    const { id, x, y } = hold, at = this._targets.get(id), from = old.get(id), k = this._shapes().get(id), s = look.scale;
+    if (from) this._shiftWorld(at.x - from.x - dx, at.y - from.y - dy);        // the others move around it
+    const place = (px, py) => { r._viewAnim = null; r.setView({ scale: s, panX: W / 2 + px - at.x * s, panY: H / 2 + py - (at.y + k.dy) * s }); };
+    // As much of it stays in sight as there was.
+    const stay = (p, half, was, now) => {
+      const seen = Math.min(now, Math.min(p + half, was / 2) - Math.max(p - half, -was / 2));
+      return seen <= 0 ? p : clamp(p, seen - half - now / 2, now / 2 + half - seen);
+    };
+    place(x, y);
+    if (!look.clear) place(stay(x, k.hw * s, look.W, W), stay(y, k.hh * s, look.H, H));
+    else if (!this._isClear(id, W, H)) this._reveal([id], {}, 0);
+    look.view = r.viewTarget; look.version = this._layoutVersion;
   }
 
   /** Move the whole drawing by (dx, dy) and the view against it: nothing changes on screen. */
@@ -939,8 +987,8 @@ export class MondoGraph {
     r._motionSeq++;
   }
 
-  /** Bring nodes into view with as little movement as possible, zooming out only if they do not fit. */
-  _reveal(ids, { left = 0, top = 0, right = 0, bottom = 0 } = {}) {
+  /** Bring nodes into view, clear of the buttons, with as little movement as possible, zooming out only if they do not fit. */
+  _reveal(ids, { left = 0, top = 0, right = 0, bottom = 0 } = {}, ms = 300) {
     const b = this._bounds(ids);
     if (!b) return;
     const r = this._renderer, { W, H } = r.containerSize, pad = 16;
@@ -955,10 +1003,17 @@ export class MondoGraph {
       if (hi - lo > max - min) return (min + max - lo - hi) / 2;
       return lo < min ? min - lo : hi > max ? max - hi : 0;
     };
-    const dx = shift(b.x0 * v.scale + v.panX, b.x1 * v.scale + v.panX, x0, x1), dy = shift(b.y0 * v.scale + v.panY, b.y1 * v.scale + v.panY, y0, y1);
+    let dx = shift(b.x0 * v.scale + v.panX, b.x1 * v.scale + v.panX, x0, x1), dy = shift(b.y0 * v.scale + v.panY, b.y1 * v.scale + v.panY, y0, y1);
+    const c = this._controls?.box(W, H), l = b.x0 * v.scale + v.panX + dx, t = b.y0 * v.scale + v.panY + dy, w = (b.x1 - b.x0) * v.scale, h = (b.y1 - b.y0) * v.scale;
+    if (c && l < c.x1 && l + w > c.x0 && t < c.y1 && t + h > c.y0) {
+      // From under the buttons: sideways or up and down, whichever is shorter and has the room.
+      const sx = c.left ? c.x1 - l : c.x0 - l - w, sy = c.top ? c.y1 - t : c.y0 - t - h, far = (d, lo, hi, min, max) => (lo + d < min || hi + d > max ? Infinity : Math.abs(d));
+      const ax = far(sx, l, l + w, x0, x1), ay = far(sy, t, t + h, y0, y1);
+      if (ax <= ay && ax < Infinity) dx += sx; else if (ay < Infinity) dy += sy;
+    }
     if (!dx && !dy && v.scale === r.viewTarget.scale) return;
     this._viewAuto = false;
-    r.animateView({ scale: v.scale, panX: v.panX + dx, panY: v.panY + dy }, 300);
+    r.animateView({ scale: v.scale, panX: v.panX + dx, panY: v.panY + dy }, ms);
     this._syncControls();
   }
 
@@ -966,9 +1021,67 @@ export class MondoGraph {
   _moveView(v, ms = 0) {
     const r = this._renderer, { W, H } = r.containerSize;
     this._viewAuto = false;
-    if (this._fits() && this._box) v = clampPan(v, this._box, W, H);
+    this._moved = true;
+    if (this._fits() && this._box) v = this._keepOne(clampPan(v, this._box, W, H), W, H);
     if (ms) r.animateView(v, ms); else { r._viewAnim = null; r.setView(v); }
     this._syncControls();
+  }
+
+  /**
+   * The corners of a picture can be empty: a piece of at least one node stays in sight. Zoomed in,
+   * or where some gap between nodes is larger than the window, the reader may cross what is empty.
+   */
+  _keepOne(v, W, H) {
+    if (v.scale > 2) return v;
+    let least = Infinity, by = v;
+    for (const [id, s] of this._shapes()) {
+      const p = this._targets.get(id), w = s.hw * v.scale, h = s.hh * v.scale, x = p.x * v.scale + v.panX, y = (p.y + s.dy) * v.scale + v.panY;
+      const lack = (at, half, size, keep) => (at + half < keep ? keep - at - half : at - half > size - keep ? size - keep - at + half : 0);
+      const dx = lack(x, w, W, Math.min(40, 2 * w)), dy = lack(y, h, H, Math.min(28, 2 * h)), d = Math.hypot(dx, dy);
+      if (!d) return v;
+      if (d < least) { least = d; by = { scale: v.scale, panX: v.panX + dx, panY: v.panY + dy }; }
+    }
+    this._gap ??= this._widestGap(W, H);
+    return this._gap * v.scale > 1 ? v : by;
+  }
+
+  /** The widest gap one has to cross to get everywhere, node by node; 1 = just bridged by the window at 1×, with a piece of a node in sight. */
+  _widestGap(W, H) {
+    const left = [...this._shapes()].map(([id, s]) => { const p = this._targets.get(id); return { x: p.x, y: p.y + s.dy, hw: s.hw, hh: s.hh, d: Infinity }; });
+    const w = Math.max(1, W - 80), h = Math.max(1, H - 56);
+    let widest = 0;
+    for (let at = left.pop(); left.length;) {          // always on to the nearest one not reached yet
+      let next = 0;
+      left.forEach((o, i) => {
+        o.d = Math.min(o.d, Math.max((Math.abs(o.x - at.x) - o.hw - at.hw) / w, (Math.abs(o.y - at.y) - o.hh - at.hh) / h));
+        if (o.d < left[next].d) next = i;
+      });
+      at = left[next]; left[next] = left[left.length - 1]; left.pop();
+      widest = Math.max(widest, at.d);
+    }
+    return widest;
+  }
+
+  /**
+   * What the reader sees in a window of this size: the zoom, and where the nodes lie, from the middle,
+   * the chosen one first if it is in sight, then the nearest. `clear`: all of the chosen one can be seen.
+   */
+  _lookingAt({ W, H }) {
+    const v = this._renderer.viewTarget, s = v.scale, sel = this._selectedId, nodes = [];
+    for (const [id, k] of this._shapes()) {
+      const p = this._targets.get(id), x = p.x * s + v.panX - W / 2, y = (p.y + k.dy) * s + v.panY - H / 2;
+      const gx = Math.max(0, Math.abs(x) - k.hw * s), gy = Math.max(0, Math.abs(y) - k.hh * s);
+      nodes.push({ id, x, y, far: id === sel && gx < W / 2 && gy < H / 2 ? -1 : Math.hypot(gx, gy) + Math.hypot(x, y) / 1e4 });
+    }
+    nodes.sort((a, b) => a.far - b.far);
+    return { W, H, scale: s, sel, nodes, clear: nodes[0]?.far === -1 && this._isClear(sel, W, H) };
+  }
+
+  /** Whether all of a node is in a window of this size, with no button on it. */
+  _isClear(id, W, H) {
+    const v = this._renderer.viewTarget, s = v.scale, k = this._shapes().get(id), p = this._targets.get(id), c = this._controls?.box(W, H);
+    const x = p.x * s + v.panX, y = (p.y + k.dy) * s + v.panY;
+    return x - k.hw * s >= 0 && x + k.hw * s <= W && y - k.hh * s >= 0 && y + k.hh * s <= H && !(c && this._covers(v, c, new Set([id])));
   }
 
   _zoomMin() {
@@ -984,8 +1097,8 @@ export class MondoGraph {
     if (at && this._fits()) this._reveal([id]);
   }
 
-  /** The fit button: the starting view; pressed again there, everything. */
-  _fitButton() { this._home({ force: true, whole: this._viewAuto && !this._allShown }); }
+  /** The fit button: everything; pressed again there, the starting view, large enough to read. */
+  _fitButton() { this._home({ force: true, whole: !this._viewAuto || !this._allShown }); }
 
   _syncControls() {
     const s = this._renderer.viewTarget.scale;
@@ -993,16 +1106,22 @@ export class MondoGraph {
   }
 
   _onResize(W, H, was) {
-    this._controls?.arrange(W, H);
+    const now = Date.now(), going = now - (this._resizedAt ?? 0) < 400;
+    // A phone's address bar came or went: move along, do not rearrange anything.
+    const bar = W === was.W && this._isTouch && !going && now - (this._windowAt ?? 0) < 250 && Math.abs(H - this._laidH) <= BAR;
+    const r = this._renderer, v = r.viewTarget, own = this._centerId != null && this._fits() && !this._viewAuto;
+    // Asked once for a row of changes, so that a phone turned and turned back shows what it showed, unless something else happened in between.
+    const l = this._look, same = l?.version === this._layoutVersion && l.sel === this._selectedId && ['scale', 'panX', 'panY'].every(k => l.view[k] === v[k]);
+    if (!own) this._look = null; else if (!same) this._look = this._lookingAt(was);
+    if (r._viewAnim) { r._viewAnim = null; r.setView(v); }                    // a move under way arrives at once
+    this._controls?.arrange(W, H, bar);
     this._updateTouch();
     if (this._centerId == null) return;
     // The middle of the picture stays in the middle of the window.
-    const dx = (W - was.W) / 2, dy = (H - was.H) / 2, r = this._renderer;
+    const dx = (W - was.W) / 2, dy = (H - was.H) / 2;
     this._shiftWorld(dx, dy);
     r.setView({ ...r.view, panX: r.view.panX + dx, panY: r.view.panY + dy });
-    const now = Date.now(), going = now - (this._resizedAt ?? 0) < 400;
-    if (W === was.W && this._isTouch && !going && now - (this._windowAt ?? 0) < 250 && Math.abs(H - this._laidH) <= BAR) {
-      // A phone's address bar came or went: move along, do not rearrange anything.
+    if (bar) {
       for (const [id, t] of this._targets) this._targets.set(id, { x: t.x, y: t.y + dy });
       for (const s of r.springNodes.values()) s.targetY += dy;
       for (const c of r.captions) c.y += dy;
@@ -1011,12 +1130,13 @@ export class MondoGraph {
       return;
     }
     this._resizedAt = now;
-    this._relayout({ announce: false, view: 'resize' });
+    this._relayout({ announce: false, view: { look: this._look, old: this._targets, dx, dy } });
   }
 
   _onFullScreen() {
     this._updateTouch();
     this._viewAuto = true;                 // the size changes at once: show it all again
+    this._syncControls();                  // the buttons move first, the view keeps clear of them
     this._renderer._resize();
     this._syncControls();
     this._opts.onFullscreenChange?.(this._full.on);
@@ -1152,7 +1272,10 @@ export class MondoGraph {
 
   // ── Private: neighbours and accessibility ────────────────────────────────
 
-  /** Visible neighbours of `id`, clockwise from 12 o'clock around it: {id, edge, edges} (one or more links). */
+  /**
+   * Visible neighbours of `id`, clockwise from 12 o'clock around it: {id, edge, edges} (one or more links).
+   * What no line leads to and no other card holds, such as a sector's "+N", stands beside the centre: {id, edge: null, edges: []}.
+   */
   _neighbours(id) {
     const t0 = this._targets.get(id);
     const seen = new Map();
@@ -1161,6 +1284,10 @@ export class MondoGraph {
       if (e.from === id) other = e.to; else if (e.to === id) other = e.from;
       if (other == null || other === id || this._faded.has(other) || !this._edgeVisible(e)) continue;
       if (seen.has(other)) seen.get(other).edges.push(e); else seen.set(other, { id: other, edge: e, edges: [e] });
+    }
+    if (id === this._centerId) {
+      const tied = new Set(this._scene.edges.filter(e => this._edgeVisible(e)).flatMap(e => [e.from, e.to]));
+      for (const n of this._scene.nodes) if (n.id !== id && n.of == null && !tied.has(n.id) && !this._faded.has(n.id)) seen.set(n.id, { id: n.id, edge: null, edges: [] });
     }
     const out = [...seen.values()];
     if (t0) {
@@ -1203,6 +1330,7 @@ export class MondoGraph {
     return {
       getScene: () => ({ nodes: this._scene.nodes.filter(n => !this._faded.has(n.id)), centerId: this._centerId }),
       labelOf: (id) => this._nodeById.get(id)?.label ?? id,
+      familyLabel: (f) => { const l = this._layoutOpts.sectorLabels; return typeof l === 'function' ? l(f) : l?.[f]; },
       neighbours: (id) => this._neighbours(id),
       neighbourToward: (id, key) => this._toward(id, key),
       reasonOf: (id) => this._reasonOf(id),
@@ -1333,7 +1461,7 @@ export class MondoGraph {
   _bindEvents() {
     const r = this._renderer, canvas = r.canvas;
     const pts = new Map();                       // pointers that are down
-    let press = null, pinch = null, dragged = false, clicks = [], hints = 0;
+    let press = null, pinch = null, dragged = false, clicks = [], last = null, hints = 0;
     this._bound = [];
     const on = (type, fn, o) => { canvas.addEventListener(type, fn, o); this._bound.push([type, fn, o]); };
     // While interacting, a settled scene holds still so the renderer can blit its cached layer.
@@ -1411,7 +1539,9 @@ export class MondoGraph {
     on('click', (e) => {
       if (dragged) { dragged = false; return; }
       const { x, y } = this._canvasXY(e);
-      const hit = this.pick(x, y);
+      // The second half of a double click belongs to the node of the first, also when the page has moved the view in between.
+      const hit = e.detail === 2 && last?.kind === 'node' && this._nodeById.has(last.id) && this._sceneNodeById.has(last.id) ? last : this.pick(x, y);
+      last = hit;
       clicks = [clicks[1], hit ? hit.id ?? hit.kind : null];
       if (!hit) {
         if (this._selectedEdgeId) { this.selectEdge(null); this._opts.onEdgeSelect?.(null); }
@@ -1423,6 +1553,7 @@ export class MondoGraph {
         this._opts.onChipSelect?.(node, hit.chip);
       } else if (hit.kind === 'node') {
         this._mirror?.focusNode(hit.id, { announce: false, move: false });
+        this._tooltip.hide();                             // it told of what was there before the click
         this._activateNode(hit.id, 'click');
       } else if (hit.kind === 'edge') {
         const edge = this._edgeById.get(hit.id);

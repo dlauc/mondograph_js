@@ -48,20 +48,25 @@ header button, header select, header input[type="search"], .act {
   min-height: 36px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); cursor: pointer;
 }
 header select { max-width: 190px; padding-right: 6px; }
+::placeholder { color: var(--muted); opacity: 1; }
 header input[type="search"] { cursor: text; width: 210px; }
+header input:invalid { border-color: light-dark(#b3261e, #ff9b8f); }      /* nobody by that name */
 header button:hover, .act:hover { background: var(--soft); }
 .group { display: flex; gap: 12px; }
 .tabs { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
 .tabs button { border: 0; border-radius: 0; }
 .tabs button + button { border-left: 1px solid var(--line); }
+.tabs button:focus-visible { outline-color: currentColor; outline-offset: -5px; }      /* inside: the row cuts off what stands out */
 .tabs button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
 .icon { width: 36px; padding: 0 !important; display: inline-grid; place-items: center; }
 .icon svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
+/* Rows that scroll sideways fade out at the end; there is room for a focus ring, and for the last control clear of the fade. */
 .legend {
-  display: flex; align-items: center; gap: 6px 16px; padding: 0 16px 10px; overflow-x: auto; scrollbar-width: none;
-  color: var(--muted); font-size: 13.5px; white-space: nowrap;
+  display: flex; align-items: center; gap: 6px 16px; margin-top: -5px; padding: 5px 40px 10px 16px; overflow-x: auto; scrollbar-width: none;
+  color: var(--muted); font-size: 13.5px; white-space: nowrap; mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent);
 }
+.top, .legend { scroll-padding-inline: 16px 40px; }
 .legend::-webkit-scrollbar { display: none; }
 .legend > * { flex: none; }
 .legend span { display: inline-flex; align-items: center; gap: 7px; }
@@ -82,6 +87,7 @@ header button:hover, .act:hover { background: var(--soft); }
 main { position: relative; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); overflow: hidden; }
 #graph, #list { grid-area: 1 / 1; min-width: 0; min-height: 0; }
 #graph { position: relative; background: var(--bg); }
+#graph:has(+ #list:not([hidden])) { visibility: hidden; }      /* nothing behind the list takes the focus */
 #list { z-index: 5; overflow: auto; padding: 16px; background: var(--bg); }
 
 .panel { overflow: auto; background: var(--surface); padding: 16px 18px 20px; overscroll-behavior: contain; }
@@ -90,7 +96,7 @@ main { position: relative; min-height: 0; display: grid; grid-template-columns: 
 .panel p { margin: 6px 0; }
 .panel .meta { margin: 0 0 8px; color: var(--muted); }
 .panel ul, .panel ol { margin: 0; padding: 0; list-style: none; }
-.panel .close { position: sticky; float: right; top: 0; margin: -6px -8px 0 0; width: 40px; height: 40px; border: 0; background: none; font-size: 24px; line-height: 1; cursor: pointer; }
+.panel .close { position: sticky; float: right; top: 0; z-index: 1; margin: -6px -8px 0 0; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--surface); font-size: 24px; line-height: 1; cursor: pointer; }
 .row {
   display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; min-height: 36px; padding: 6px 0;
   border: 0; border-bottom: 1px solid var(--line); background: none; text-align: left; cursor: pointer;
@@ -105,42 +111,50 @@ main { position: relative; min-height: 0; display: grid; grid-template-columns: 
 .act { margin-top: 10px; font-weight: 600; }
 .note { color: var(--muted); font-size: 13.5px; }
 
-/* Small screens: the details come up as a sheet (from the side when the window is low). */
+/* Small screens, and full screen: the details come up as a sheet, from the side when the window is low or wide. */
 .panel {
   position: absolute; z-index: 10; inset: auto 0 0 0; max-height: min(46%, 360px);
   border-radius: 16px 16px 0 0; box-shadow: 0 -4px 24px rgba(0, 0, 0, .2);
   transform: translateY(105%); visibility: hidden; transition: transform .2s ease-out, visibility .2s;
   padding-bottom: max(20px, env(safe-area-inset-bottom));
 }
-.panel.open { transform: none; visibility: visible; }
+.panel.open { transform: none; visibility: visible; animation: arrive .4s; }
+@keyframes arrive { from, to { pointer-events: none; } }      /* the second half of a double click still goes to the graph */
+@media (max-height: 480px) and (min-width: 481px), (min-width: 1000px) {
+  .panel { inset: 0 0 0 auto; width: min(320px, 46%); max-height: none; border-radius: 16px 0 0 16px; transform: translateX(105%); }
+}
 @media (max-height: 620px) { h1 small { display: none; } }
 @media (max-height: 480px) {
-  .panel { inset: 0 0 0 auto; width: min(320px, 46%); max-height: none; border-radius: 16px 0 0 16px; transform: translateX(105%); }
-  .top { display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; }
+  /* Everything in one row, which scrolls sideways. */
+  .top { display: flex; align-items: center; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); }
   .top::-webkit-scrollbar { display: none; }
   .top > * { flex: none; overflow: visible; }
   header { flex-wrap: nowrap; padding-block: 5px; }
-  h1 { flex: none; font-size: 16px; white-space: nowrap; margin-right: 8px; }
-  .legend { padding-block: 5px; }
+  .top h1 { flex: none; font-size: 16px; white-space: nowrap; margin-right: 8px; }
+  .legend { margin: 0; padding: 5px 16px 5px 0; mask-image: none; }
+  .top::after { content: ""; flex: 0 0 24px; }
 }
 /* Wide screens: a column beside the graph, always there. */
 @media (min-width: 1000px) and (min-height: 481px) {
   main { grid-template-columns: minmax(0, 1fr) 330px; }
-  .panel {
-    position: static; grid-area: 1 / 2; max-height: none; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none;
-    transform: none; visibility: visible; transition: none;
+  main > .panel, main > .panel.open {
+    position: static; grid-area: 1 / 2; width: auto; border-left: 1px solid var(--line); border-radius: 0; box-shadow: none;
+    transform: none; visibility: visible; transition: none; animation: none;
   }
-  .panel .close { display: none; }
+  main > .panel .close { display: none; }
 }
-@media (max-width: 640px) {
+@media (max-width: 640px) and (min-height: 481px) {
   header select { flex: 5 1 110px; width: 0; max-width: none; min-width: 0; padding: 0 4px 0 10px; }
   header select + select { flex: 7 1 140px; }
+  #centre { flex-basis: 190px; }                       /* "Čestica 1204/3" whole */
   header input[type="search"] { flex: 6 1 90px; width: 0; min-width: 0; padding: 0 4px 0 10px; }
   .group { flex: 1 1 auto; justify-content: space-between; }
   h1 { flex: 1 1 100%; margin: 0; }
-  .by-picker h1 > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }     /* the picker says it */
-  .legend { mask-image: linear-gradient(90deg, #000 calc(100% - 36px), transparent); padding-right: 40px; }
 }
+@media (max-width: 640px) {
+  .by-picker h1 > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }     /* the picker says it */
+}
+@media (max-width: 640px) and (max-height: 480px) { .by-picker h1 { margin: 0 -12px 0 0; } }
 /* In between: the title in a row of its own, all controls in the next. */
 @media (min-width: 641px) and (max-width: 900px) and (min-height: 481px) {
   h1 { flex: 1 1 100%; }
@@ -150,7 +164,7 @@ main { position: relative; min-height: 0; display: grid; grid-template-columns: 
   header button, header select, header input[type="search"], .act, .row { min-height: 44px; }
   header select, header input[type="search"] { font-size: 16px; }      /* an iPhone zooms in on anything smaller */
   .icon { width: 44px; }
-  .legend button, .legend label { min-height: 40px; }
+  .legend button, .legend label { min-height: 44px; }
   .row { align-items: center; }
   .panel .close { width: 44px; height: 44px; }
 }

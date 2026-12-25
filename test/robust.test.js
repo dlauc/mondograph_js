@@ -5,6 +5,7 @@ import { FakeElement, installFakeDom, makeContainer } from './helpers/fakedom.js
 import { arrowMoves } from '../src/arrows.js';
 import { gapBetween } from '../src/shapes.js';
 import { hullPolygon, outlineCircles } from '../src/hulls.js';
+import * as register from '../examples/estate/data.js';
 
 installFakeDom();
 let frames = [], now = 0, windowResized = [], coarse = false;
@@ -40,7 +41,200 @@ const LINE = {
   edges: [['f', 'me'], ['m', 'me'], ['ff', 'f'], ['fm', 'f'], ['mf', 'm'], ['mm', 'm'], ['fff', 'ff'], ['ffm', 'ff'], ['mff', 'mf'], ['mfm', 'mf']].map(([a, b]) => parent(a, b)),
 };
 
+// ── The buttons and what they cover ────────────────────────────────────────
+
+const PARCEL = {
+  nodes: [{ id: 'p', type: 'parcel', label: '1204/3', sub: 'Primjerovo · 1.840 m²' }, { id: 'b', type: 'bank', label: 'Primjer Banka d.d.' },
+    ...Array.from({ length: 8 }, (_, i) => ({ id: `o${i}`, type: 'person', label: `Ana Perković ${i}` }))],
+  edges: [...Array.from({ length: 8 }, (_, i) => ({ from: `o${i}`, to: 'p', type: 'owns', label: '1/8' })), { from: 'b', to: 'p', type: 'mortgage', label: 'Hipoteka 85.000 €' }],
+};
+/** What is cut at the edge, and what lies under the buttons, in the present view. */
+function hidden(g, W, H) {
+  const v = g.view, c = g._controls.box(W, H), cut = [], under = [];
+  for (const [id, s] of g._shapes()) {
+    const p = g.positionOf(id), x = p.x * v.scale + v.panX, y = (p.y + s.dy) * v.scale + v.panY, w = s.hw * v.scale, h = s.hh * v.scale;
+    if (x - w < -1 || x + w > W + 1 || y - h < -1 || y + h > H + 1) cut.push(id);
+    if (x + w > c.x0 && x - w < c.x1 && y + h > c.y0 && y - h < c.y1) under.push(id);
+  }
+  return { cut, under };
+}
+const flat = (el) => /mg-row/.test(el.querySelector('.mg-controls').className);
+
+test('the buttons take their room from the longer side of the window', () => {
+  coarse = true;
+  try {
+    const { g, el } = make({ layout: 'sectors', controls: { back: true } }, 390, 640);
+    g.setData(STAR, 'n0');
+    assert.ok(flat(el), 'flat on a tall narrow screen');
+    for (const [W, H, row] of [[390, 420, false], [844, 330, false], [667, 260, false], [844, 240, true], [1200, 800, false], [320, 568, true]]) {
+      resize(g, el, W, H, true);
+      assert.equal(flat(el), row, `${W}×${H}`);
+    }
+  } finally { coarse = false; }
+});
+
+test('on a phone held sideways every owner is in view, and none under the buttons', () => {
+  coarse = true;
+  try {
+    const { g, el } = make({ layout: 'ownership', theme: 'estate', controls: { back: true } }, 844, 330);
+    g.setData(PARCEL, 'p');
+    for (const [W, H] of [[844, 330], [932, 320], [780, 290], [743, 289], [743, 275], [667, 320], [640, 320], [600, 300]]) {
+      resize(g, el, W, H, true); rest();
+      assert.deepEqual(hidden(g, W, H), { cut: [], under: [] }, `${W}×${H}`);
+    }
+  } finally { coarse = false; }
+});
+
+test('where it does not all fit, no share stays under the buttons however far the reader scrolls', () => {
+  coarse = true;
+  try {
+    const { g, el } = make({ layout: 'ownership', theme: 'estate', controls: { back: true } }, 390, 320);
+    g.setData(PARCEL, 'p');
+    for (const [W, H] of [[390, 320], [360, 330], [320, 330], [430, 310]]) {
+      resize(g, el, W, H, true); rest();
+      assert.ok(hidden(g, W, H).cut.length, `${W}×${H}: there is more to see`);
+      for (let i = 0; i < 14; i++) { assert.deepEqual(hidden(g, W, H).under, [], `${W}×${H}, step ${i}`); g.panBy(0, -30); }
+    }
+  } finally { coarse = false; }
+});
+
+test('the fit button frees what is left under the buttons', () => {
+  coarse = true;
+  try {
+    const { g, el } = make({ layout: 'sectors', controls: true }, 390, 640), fit = el.querySelectorAll('button').find(b => b.getAttribute('aria-label') === 'Fit to view');
+    g.setData(STAR, 'n0');
+    let met = 0;
+    for (let W = 300; W <= 480; W += 20) for (let H = 260; H <= 520; H += 20) {
+      resize(g, el, W, H, true); rest();
+      const at = hidden(g, W, H);
+      if (at.cut.length || !at.under.length) continue;
+      met++; fit.dispatch('click'); rest();
+      assert.deepEqual(hidden(g, W, H), { cut: [], under: [] }, `${W}×${H}`);
+      fit.dispatch('click'); rest();
+    }
+    assert.ok(met, 'some window where everything fits only with a name under the buttons');
+  } finally { coarse = false; }
+});
+
+test('the buttons stay as they are while a phone’s address bar comes and goes', () => {
+  coarse = true;
+  try {
+    const { g, el } = make({ layout: 'sectors', controls: { back: true } }, 390, 556);
+    g.setData(STAR, 'n0');
+    assert.ok(flat(el));
+    for (const H of [500, 556, 500]) { g._resizedAt = 0; resize(g, el, 390, H, true); assert.ok(flat(el), `${H} px high`); }      // 1.35 × 390 = 526
+    g._resizedAt = 0; resize(g, el, 390, 400, true);
+    assert.ok(!flat(el), 'a keyboard or a turn is another matter');
+  } finally { coarse = false; }
+});
+
+test('in full screen the view keeps clear of the buttons where they stand, beside a phone’s notch', () => {
+  const style = globalThis.getComputedStyle, root = document.documentElement = new FakeElement('html');
+  Object.assign(document, { addEventListener() {}, removeEventListener() {} });
+  globalThis.getComputedStyle = (el) => ({ ...style(el), ...(/mg-controls/.test(el.className) ? { right: '59px', bottom: '33px' } : {}) });
+  try {
+    const { g, el } = make({ layout: 'ownership', theme: 'estate', controls: { back: true } }, 844, 330);
+    g.setData(PARCEL, 'p');
+    const before = g._controls.box(844, 330);
+    size(el, 844, 390); g.toggleFullscreen(); rest();
+    const at = g._controls.box(844, 390);
+    assert.equal(before.x0 - at.x0, 59 - 12); assert.equal(at.h - (before.h), 33 - 12);
+    assert.deepEqual(hidden(g, 844, 390), { cut: [], under: [] });
+  } finally { globalThis.getComputedStyle = style; delete document.documentElement; assert.ok(root); }
+});
+
+test('a low window starts with the person in the middle and those around them, not with one row at its edge', () => {
+  const G = { nodes: ['me', 'f', 'm', 'ff', 'fm', 'mf', 'mm'].map(id => ({ id, label: `Person ${id}`, gender: /f$/.test(id) ? 'M' : 'F', birth: 1900 })), edges: [['f', 'me'], ['m', 'me'], ['ff', 'f'], ['fm', 'f'], ['mf', 'm'], ['mm', 'm']].map(([a, b]) => parent(a, b)) };
+  for (const touch of [true, false]) for (const [W, H] of [[480, 270], [667, 260], [568, 260], [743, 300], [844, 280]]) for (const position of ['bottom-right', 'top-right', 'top-left', 'bottom-left']) {
+    coarse = touch;
+    try {
+      const { g } = make({ layout: 'family', theme: 'genealogy', controls: { back: true, position } }, W, H);
+      g.setData(G, 'me'); rest();
+      const v = g.view, seen = ids(g).filter((id) => { const p = g.positionOf(id), x = p.x * v.scale + v.panX, y = p.y * v.scale + v.panY; return x > 0 && x < W && y > 0 && y < H; });
+      assert.ok(seen.includes('me') && seen.length >= 4, `${W}×${H} ${position}${touch ? ', touch' : ''}: ${seen}`);
+    } finally { coarse = false; }
+  }
+});
+
+test('a window of medium height starts with most of a family of three generations, not with a strip of it', () => {
+  const kin = { nodes: ['me', 'f', 'm', 'ff', 'fm', 'mf', 'mm', 'w', 'b', 's', 'c1', 'c2', 'u'].map(id => ({ id, label: `Person ${id}` })), edges: [['f', 'me'], ['m', 'me'], ['f', 'b'], ['m', 'b'], ['f', 's'], ['m', 's'], ['ff', 'f'], ['fm', 'f'], ['mf', 'm'], ['mm', 'm'], ['ff', 'u'], ['fm', 'u'], ['me', 'c1'], ['w', 'c1'], ['me', 'c2'], ['w', 'c2']].map(([a, b]) => parent(a, b)).concat({ from: 'me', to: 'w', type: 'partner' }) };
+  for (const touch of [true, false]) {
+    coarse = touch;
+    try {
+      for (const [W, H] of [[640, 420], [700, 430], [743, 420], [743, 440]]) {
+        const { g } = make({ layout: 'family', theme: 'genealogy' }, W, H); g.setData(kin, 'me'); rest();
+        const all = ids(g), v = g.view, half = all.filter((id) => { const p = g.positionOf(id), x = p.x * v.scale + v.panX, y = p.y * v.scale + v.panY; return x > 0 && x < W && y > 0 && y < H; });
+        assert.ok(half.length >= all.length * 0.7, `${W}×${H}, ${touch ? 'touch' : 'mouse'}: ${half.length} of ${all.length}`);
+      }
+    } finally { coarse = false; }
+  }
+});
+
+test('the fit button shows everything first, wherever the buttons stand, and the starting view when pressed again', () => {
+  const chain = { nodes: Array.from({ length: 12 }, (_, i) => ({ id: `c${i}`, label: `Name ${i}` })), edges: Array.from({ length: 11 }, (_, i) => ({ from: `c${i}`, to: `c${i + 1}`, family: 'F8' })) };
+  try {
+    for (coarse of [true, false]) for (const position of ['bottom-right', 'top-right', 'top-left']) for (const [W, H] of [[440, 250], [440, 210], [600, 300], [900, 500]]) {
+      const { g, el } = make({ layout: 'layered', theme: 'names', layoutOptions: { direction: 'LR' }, controls: { back: true, position } }, W, H), fit = el.querySelectorAll('button').find(b => b.getAttribute('aria-label') === 'Fit to view');
+      g.setData(chain, 'c0'); rest();
+      const start = g.view;
+      g.panBy(-90, 20);
+      fit.dispatch('click'); rest();
+      assert.deepEqual(hidden(g, W, H).cut, [], `${position} ${W}×${H}`);
+      fit.dispatch('click'); rest();
+      assert.deepEqual(g.view, start, `${position} ${W}×${H}`);
+    }
+  } finally { coarse = false; }
+});
+
+test('the picture cannot be pushed out of sight, not even into its empty corners', () => {
+  for (const [layout, theme, data, id] of [['family', 'genealogy', LINE, 'me'], ['sectors', 'names', STAR, 'n0'], ['ownership', 'estate', PARCEL, 'p']]) for (const [W, H] of [[320, 568], [390, 664], [844, 390], [1200, 800]]) for (let a = 0; a < 16; a++) {
+    const { g } = make({ layout, theme }, W, H);
+    g.setData(data, id); rest();
+    for (let i = 0; i < 80; i++) g.panBy(Math.cos(a * Math.PI / 8) * 40, Math.sin(a * Math.PI / 8) * 40);
+    const v = g.view, some = [...g._shapes()].some(([k, s]) => {
+      const p = g.positionOf(k), x = p.x * v.scale + v.panX, y = (p.y + s.dy) * v.scale + v.panY, w = s.hw * v.scale, h = s.hh * v.scale;
+      return Math.min(x + w, W) - Math.max(x - w, 0) >= Math.min(20, w) && Math.min(y + h, H) - Math.max(y - h, 0) >= Math.min(14, h);
+    });
+    assert.ok(some, `${layout} ${W}×${H}, direction ${a}`);
+  }
+});
+
+test('zoomed in, or where nodes stand far apart, the empty space between them can be crossed', () => {
+  const far = { nodes: [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 3000, y: 1800 }], edges: [{ from: 'a', to: 'b' }] };
+  const { g } = make({ layout: (gr) => new Map(gr.nodes.map(n => [n.id, { x: n.x, y: n.y }])), fit: true }, 390, 664);
+  g.setData(far, 'a'); rest(); g.zoomTo(1);
+  const reach = (id) => {
+    for (let i = 0; i < 900; i++) { const p = g.positionOf(id), s = g.toScreen(p.x, p.y), dx = 195 - s.x, dy = 332 - s.y, d = Math.hypot(dx, dy); if (d < 13) return true; g.panBy(dx / d * 12, dy / d * 12); }
+    return false;
+  };
+  assert.ok(reach('a') && reach('b') && reach('a'));
+  g.setLayout('family'); g.setData(LINE, 'me'); rest(); g.zoomTo(3);
+  for (const id of ids(g)) assert.ok(reach(id) && reach('me'), id);
+});
+
 // ── Branches ───────────────────────────────────────────────────────────────
+
+test('a branch that opens comes clear of the buttons, and the whole picture stays in view if it can', () => {
+  const REGISTER = { nodes: [...register.parcels.map(p => ({ id: p.id, type: 'parcel', label: p.number, sub: p.place })), ...register.owners.map(o => ({ id: o.id, type: o.type, label: o.name })), ...register.banks.map(b => ({ id: b.id, type: 'bank', label: b.name }))],
+    edges: [...register.shares.map(([o, p, s]) => ({ from: o, to: p, type: 'owns', label: s })), ...register.charges.map(([b, p, sum]) => ({ from: b, to: p, type: 'mortgage', label: `${sum} €` }))] };
+  coarse = true;
+  try {
+    for (const [layout, theme, data, id] of [['family', 'genealogy', LINE, 'me'], ['ownership', 'estate', REGISTER, register.CENTRE]]) for (const [W, H] of [[390, 640], [844, 330], [776, 338], [740, 304], [390, 420], [667, 300], [1200, 800]]) {
+      const { g } = make({ layout, theme, controls: { back: true } }, W, H);
+      g.setData(data, id); rest();
+      for (const s of g.getScene().nodes.filter(n => n.toggle && n.toggle !== 'also' && !n.open)) {
+        const had = new Set(ids(g));
+        g.toggleBranch(s.id); rest();
+        const fresh = ids(g).filter(id => !had.has(id)), { cut, under } = hidden(g, W, H);
+        assert.ok(fresh.length, s.id); assert.deepEqual(fresh.filter(id => cut.includes(id) || under.includes(id)), [], `${W}×${H} ${s.id}`);
+        const view = g.view;
+        if (!cut.length) { g._relayout({ announce: false }); rest(); assert.deepEqual(hidden(g, W, H).cut, [], `${W}×${H}: and stays so when the content is laid out again`); }
+        assert.ok(view.scale > 0.6);
+        g.toggleBranch(s.id); rest(); g.fitView({ animate: false });
+      }
+    }
+  } finally { coarse = false; }
+});
 
 test('a branch the reader opened stays open when the phone is turned, and no other one changes', () => {
   const { g, el } = make({ layout: 'family', theme: 'genealogy' }, 390, 844);
@@ -99,6 +293,51 @@ test('a layout of the page keeps its positions, whatever its name and whatever w
 
 // ── Turning, panels and address bars ───────────────────────────────────────
 
+test('when the phone is turned, the chosen card stays in view, or all of them if there is room', () => {
+  coarse = true;
+  try {
+    for (const theirs of [false, true]) for (const id of ['fff', 'mfm', 'mm', 'me']) {
+      const { g, el } = make({ layout: 'family', theme: 'genealogy', nodeClick: 'select', controls: { back: true } }, 390, 740);
+      g.setData(LINE, 'me'); for (const s of g.getScene().nodes.filter(n => n.toggle && !n.open)) g.toggleBranch(s.id);
+      rest(); g.selectNode(id); g.reveal(id, { bottom: 300 }); rest();
+      if (theirs) { g.zoomTo(1.3); g.reveal(id); rest(); }                  // the reader has moved it, too
+      for (const [W, H] of [[844, 300], [390, 740], [844, 300], [600, 300], [1200, 800]]) {
+        g._resizedAt = 0; resize(g, el, W, H, true); rest();
+        const { cut, under } = hidden(g, W, H);
+        assert.ok(!cut.includes(id) && !under.includes(id), `${id} at ${W}×${H}${theirs ? ', moved' : ''}`);
+      }
+      if (!theirs) assert.deepEqual(hidden(g, 1200, 800).cut, [], 'room for all');
+    }
+  } finally { coarse = false; }
+});
+
+test('the reader’s own view keeps its zoom and its place in another window, and is there again when the phone is turned back', () => {
+  let seed = 7; const some = (lo, hi) => lo + ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff) * (hi - lo);
+  const seen = (g) => { const v = g.view; return Object.fromEntries(ids(g).map((id) => { const p = g.positionOf(id); return [id, { x: p.x * v.scale + v.panX, y: p.y * v.scale + v.panY }]; })); };
+  const inSight = (g, W, H) => { const v = g.view; return [...g._shapes()].some(([id, k]) => { const p = g.positionOf(id), x = p.x * v.scale + v.panX, y = (p.y + k.dy) * v.scale + v.panY; return x + k.hw * v.scale > 8 && x - k.hw * v.scale < W - 8 && y + k.hh * v.scale > 8 && y - k.hh * v.scale < H - 8; }); };
+  coarse = true;
+  try {
+    for (const [layout, theme, data, centre] of [['sectors', 'names', STAR, 'n0'], ['ownership', 'estate', PARCEL, 'p'], ['family', 'genealogy', LINE, 'me']]) {
+      for (let i = 0; i < 60; i++) {
+        const [W, H] = [[390, 640], [700, 900], [1280, 800]][i % 3], { g, el } = make({ layout, theme, nodeClick: 'select' }, W, H);
+        g.setData(data, centre); rest();
+        if (i % 4 === 3) g.selectNode(ids(g)[i % ids(g).length]);
+        g.zoomTo(some(1.2, 4), some(0, W), some(0, H)); rest();
+        if (!inSight(g, W, H)) continue;
+        const from = seen(g), { scale } = g.view, less = 4 + (i % 9), say = `${layout} ${W}×${H}, ${scale.toFixed(2)}×`;
+        g._resizedAt = 0; resize(g, el, W - less, H, true); rest();
+        const at = seen(g), chosen = g.selectedNode?.id, moved = Math.min(...Object.keys(from).filter(id => at[id]).map(id => Math.hypot(at[id].x - from[id].x + less / 2, at[id].y - from[id].y)));
+        assert.equal(g.view.scale, scale, `${say}: a little narrower`);
+        assert.ok(moved < (chosen ? 24 : less), `${say}: moved by ${moved}`);
+        for (const [w, h] of [[H, W], [W, H]]) { g._resizedAt = 0; resize(g, el, w, h, true); rest(); assert.ok(inSight(g, w, h), `${say}: empty at ${w}×${h}`); }
+        assert.equal(g.view.scale, scale, `${say}: turned back`);
+        const back = seen(g);
+        for (const id of Object.keys(from)) if (back[id]) { near(back[id].x, from[id].x, 0.5, `${say}: ${id}`); near(back[id].y, from[id].y, 0.5, `${say}: ${id}`); }
+      }
+    }
+  } finally { coarse = false; }
+});
+
 test('on a touch screen only the address bar leaves the picture as it is; a panel lays it out again', async () => {
   coarse = true;
   try {
@@ -110,6 +349,38 @@ test('on a touch screen only the address bar leaves the picture as it is; a pane
     for (const H of [650, 590, 530, 470, 420]) { resize(g, el, 390, H); rest(); }                  // a panel slides in, the window stays as it is
     for (const id of ids(g)) { const p = g.positionOf(id), s = g.toScreen(p.x, p.y), k = g.renderer.lookOf(g.getScene().nodes.find(n => n.id === id)); assert.ok(s.y - k.hh * g.view.scale >= 0 && s.y + k.hh * g.view.scale <= 420, `${id} is at ${s.y} of 420`); }
     assert.notEqual(from(), shape);
+  } finally { coarse = false; }
+});
+
+test('a view remembered for one window is not used for other data or after a branch opened', () => {
+  const { g, el } = make({ layout: 'layered', theme: 'names' }, 1000, 640), at = (id) => { const p = g.positionOf(id); return g.toScreen(p.x, p.y); };
+  g.setData(STAR, 'n0'); rest(); g.zoomTo(1.6, 300, 200); g.panBy(-40, 25); rest();
+  g._resizedAt = 0; resize(g, el, 640, 1000, true); rest();
+  g.setData({ nodes: [...STAR.nodes, ...Array.from({ length: 20 }, (_, i) => ({ id: `m${i}`, label: `Another name ${i}` }))], edges: [...STAR.edges.slice(0, 6), ...Array.from({ length: 20 }, (_, i) => ({ id: `f${i}`, from: `n${1 + (i % 6)}`, to: `m${i}`, family: 'F2' }))] }, 'n0'); rest();
+  const was = Object.fromEntries(ids(g).map(id => [id, at(id)]));
+  resize(g, el, 648, 1000, true); rest();
+  assert.ok(Math.min(...Object.keys(was).map(id => Math.hypot(at(id).x - was[id].x - 4, at(id).y - was[id].y))) < 8, 'other data');
+  const tree = make({ layout: 'family', theme: 'genealogy', nodeClick: 'select' }, 700, 640), here = (id) => { const p = tree.g.positionOf(id); return tree.g.toScreen(p.x, p.y); };
+  tree.g.setData({ nodes: [...LINE.nodes, ...['s', 'c', 'd'].map(id => ({ id, label: id }))], edges: [...LINE.edges, parent('f', 's'), parent('m', 's'), parent('s', 'c'), parent('s', 'd')] }, 'me'); rest(); tree.g.zoomTo(1.7, 200, 300); rest();
+  tree.g._resizedAt = 0; resize(tree.g, tree.el, 640, 700, true); rest();
+  const more = tree.g.getScene().nodes.find(n => n.toggle && !n.open); tree.g.toggleBranch(more.id); rest();
+  const held = here(more.of); resize(tree.g, tree.el, 648, 700, true); rest();
+  assert.ok(Math.hypot(here(more.of).x - held.x - 4, here(more.of).y - held.y) < 8, 'a branch opened');
+});
+
+test('a move under way is not left half done when the address bar comes or goes', () => {
+  coarse = true;
+  try {
+    const some = (n) => { while (n-- && frames.length) frames.shift()(now += 16.7); };
+    const { g, el } = make({ layout: 'family', theme: 'genealogy', nodeClick: 'select' }, 390, 740);
+    g.setData(LINE, 'me'); rest();
+    g._resizedAt = 0; g.zoomTo(2.4, 195, 370, { animate: true }); some(5); assert.ok(g.view.scale < 2.3, 'still on its way');
+    resize(g, el, 390, 684, true); rest(); near(g.view.scale, 2.4, 1e-9);
+    g.fitView({ whole: true, animate: false }); g.zoomTo(1.6, 0, 0); rest();
+    const far = ids(g).find(id => hidden(g, 390, 684).cut.includes(id));
+    g.selectNode(far); g.reveal(far, { bottom: 260 }); some(5);
+    resize(g, el, 390, 740, true); rest();
+    const { cut, under } = hidden(g, 390, 740); assert.ok(!cut.includes(far) && !under.includes(far), `${far} is in view`);
   } finally { coarse = false; }
 });
 
@@ -144,7 +415,68 @@ test('wayToCenter follows what is shown now, and a data field called "by" means 
   assert.equal(g.wayToCenter('b'), null);
 });
 
+test('the marked way passes behind the "+N" on it', () => {
+  const { g } = make({ layout: 'family', theme: 'genealogy', trace: true, reducedMotion: true, perf: { layerCache: false } }, 390, 844), ctx = g.renderer.ctx, log = [];
+  g.setData({ nodes: [...LINE.nodes, { id: 's', label: 'Sister', gender: 'F' }], edges: [...LINE.edges, parent('f', 's'), parent('m', 's'), parent('ff', 'x1'), parent('fm', 'x1')] }, 'me'); rest();
+  ctx.stroke = () => log.push(ctx.strokeStyle); ctx.fillText = (t) => log.push(t);
+  g.selectNode('ff'); g.renderer.invalidate(); rest();
+  const pills = g.getScene().nodes.filter(n => n.toggle && !n.open).length, way = log.indexOf(g.theme.path);
+  assert.ok(pills && way > 0); assert.equal(log.slice(way).filter(t => /^\+\d/.test(t)).length, pills, 'drawn again after it');
+});
+
+// ── The mouse ──────────────────────────────────────────────────────────────
+
+test('the second half of a double click counts for the card of the first, also when the view has moved', () => {
+  const { g, el } = make({ layout: 'sectors', theme: 'names', nodeClick: 'select', onSelect: (n) => n && g.panBy(-160, 0) }), canvas = el.querySelector('canvas');
+  g.setData(STAR, 'n0'); rest();
+  const p = g.positionOf('n4'), at = g.toScreen(p.x, p.y), click = (detail) => { const e = { pointerId: 1, clientX: at.x, clientY: at.y, detail, button: 0, buttons: 1 }; canvas.dispatch('pointerdown', e); canvas.dispatch('pointerup', { ...e, buttons: 0 }); canvas.dispatch('click', e); };
+  click(1);
+  assert.equal(g.selectedNode.id, 'n4'); assert.notEqual(g.pick(at.x, at.y)?.id, 'n4', 'it is no longer under the pointer');
+  click(2); canvas.dispatch('dblclick', { clientX: at.x, clientY: at.y });
+  assert.equal(g.centerId, 'n4');
+});
+
+test('a tooltip goes when the card is clicked', () => {
+  const { g, el } = make({ layout: 'sectors', theme: 'names', renderTooltip: (n) => `About ${n.label}` }), canvas = el.querySelector('canvas'), tip = () => el.querySelectorAll('div').find(d => d.classList.contains('mg-tip'));
+  g.setData(STAR, 'n0'); rest();
+  const p = g.positionOf('n4'), at = g.toScreen(p.x, p.y), e = { pointerId: 1, clientX: at.x, clientY: at.y, detail: 1, button: 0 };
+  canvas.dispatch('pointermove', { ...e, buttons: 0 }); g._tooltip.show?.('About Name 4', at.x, at.y);
+  assert.ok(tip().classList.contains('mg-on'));
+  canvas.dispatch('pointerdown', { ...e, buttons: 1 }); canvas.dispatch('pointerup', { ...e, buttons: 0 }); canvas.dispatch('click', e);
+  assert.equal(g.centerId, 'n4'); assert.ok(!tip().classList.contains('mg-on'));
+});
+
 // ── Keys and screen readers ────────────────────────────────────────────────
+
+test('only what stands beside the centre is counted there: no "+N" and no second card of somebody else', async () => {
+  const says = async (g, live, id) => { g.focus(id); await tick(60); return /(\d+) of (\d+)\.?$/.exec(live()); };
+  const own = (id, to, label = '1/2') => ({ from: id, to, type: 'owns', label });
+  const more = { nodes: [...PARCEL.nodes, ...['q1', 'q2', 'q3', 'q4'].map(id => ({ id, type: 'parcel', label: id }))], edges: [...PARCEL.edges, own('o0', 'q1'), own('o1', 'q1'), own('o2', 'q2'), own('o2', 'q3'), own('o2', 'q4')] };
+  for (const [W, H] of [[390, 740], [1280, 800]]) {
+    const parcel = make({ layout: 'ownership', theme: 'estate' }, W, H); parcel.g.setData(more, 'p'); rest();
+    assert.ok(parcel.g.getScene().nodes.length > 10);
+    for (const id of ['o0', 'o7', 'b']) { const m = await says(parcel.g, parcel.live, id); assert.ok(m && +m[1] <= 9 && +m[2] === 9, `${id} at ${W}: ${m}`); }
+    const tree = make({ layout: 'family', theme: 'genealogy' }, W, H), kids = [parent('f', 's'), parent('m', 's'), parent('s', 'n1'), parent('s', 'n2')];
+    tree.g.setData({ nodes: [...LINE.nodes, ...['s', 'n1', 'n2'].map(id => ({ id, label: id }))], edges: [...LINE.edges, ...kids] }, 'me'); rest();
+    assert.ok(tree.g.getScene().nodes.some(n => n.toggle));
+    const m = await says(tree.g, tree.live, 'f'); assert.equal(+m[2], 2, `f at ${W}: ${m}`);
+  }
+});
+
+test('a "+N" no line leads to can be reached with the arrows, and is named after its sector', async () => {
+  const many = { nodes: Array.from({ length: 30 }, (_, i) => ({ id: `n${i}`, label: `Name ${i}` })), edges: Array.from({ length: 29 }, (_, i) => ({ from: 'n0', to: `n${i + 1}`, family: i < 20 ? 'F2' : 'F3' })) };
+  for (const sectorLabels of [{ F2: 'Short forms', F3: 'Gender' }, (f) => (f === 'F2' ? 'Short forms' : 'Gender')]) {
+    const { g, live } = make({ layout: 'sectors', theme: 'names', layoutOptions: { maxPerSector: 6, sectorLabels } });
+    g.setData(many, 'n0'); g.focus('n0'); press('n0', 'ArrowRight');
+    const seen = new Set(), all = ids(g).filter(id => id !== 'n0');
+    for (let i = 0; i < all.length + 2; i++) { seen.add(document.activeElement.dataset.id); press('', 'ArrowRight'); }
+    assert.deepEqual(all.filter(id => !seen.has(id)), []);
+    const stub = g.getScene().nodes.find(n => n.type === 'stub' && n.family === 'F2');
+    assert.ok(stub); g.focus('n0'); for (let i = 0; i < 40 && document.activeElement.dataset.id !== stub.id; i++) press('', 'ArrowRight');
+    await tick(150);
+    assert.match(live(), /Short forms/); assert.doesNotMatch(live(), /F2/);
+  }
+});
 
 test('where a click selects, Enter does too, and Enter again puts it in the middle', () => {
   const log = [], { g } = make({ layout: 'sectors', theme: 'names', nodeClick: 'select', onSelect: n => log.push(n?.id), onCenterChange: (id, i) => log.push(`centre ${id} ${i.reason}`) });
@@ -485,7 +817,15 @@ test('a web font that comes in several files: names are measured again when the 
     assert.ok(wide('m') > m * 1.2, 'the pill grew with its name'); near(wide('j'), j, 0.01);
     drawn = 0; on.loadingdone({ fontfaces: [{ family: 'Site Font' }] }); rest();
     assert.ok(drawn > 0, 'letters of the same width still have to be drawn');
-    g.destroy(); assert.equal(on.loadingdone, undefined);
+    g.destroy(); assert.equal(on.loadingdone, undefined); assert.equal(on.loading, undefined);
+    // Safari says "loading", and nothing when it is done.
+    here.delete('cyrillic');
+    const { g: s } = make({ layout: 'rings', reducedMotion: true, theme: { base: 'names', font: '"Site Font", sans-serif' } }), q = s.renderer;
+    q.ctx.measureText = r.ctx.measureText;
+    s.setData({ nodes: [{ id: 'a', label: 'Ana' }, { id: 'm', label: 'Мирослава' }], edges: [{ from: 'a', to: 'm' }] }, 'a'); rest(); await tick(5); rest();
+    const thin = q.lookOf(q.nodes[1]).hw;
+    on.loading(); here.add('cyrillic'); await tick(5); rest();
+    assert.ok(q.lookOf(q.nodes[1]).hw > thin * 1.2, `${thin} → ${q.lookOf(q.nodes[1]).hw}`);
   } finally { if (had) Object.defineProperty(document, 'fonts', had); else delete document.fonts; }
 });
 

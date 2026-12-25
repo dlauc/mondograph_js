@@ -821,6 +821,9 @@ export class Renderer {
     for (const id of t.edges) { const g = this.edgeGeom.get(id); if (g) tracePath(ctx, g, g.full); }
     ctx.stroke();
     ctx.restore();
+    // It passes behind the "+N" that sit on the lines.
+    const pills = this.nodes.map(node => ({ node, look: this.lookOf(node), ...this.nodeState.get(node.id) })).filter(it => it.look.kind === 'stub' && it.opacity > 0.01);
+    if (pills.length) drawLooks(ctx, pills, theme, {});
     for (const id of t.nodes) if (id !== this.centerId && id !== this.hoveredId && id !== this.selectedId) this._ring(ctx, id, 0.5, theme.path ?? theme.accent, 0.9, 1.8);
   }
 

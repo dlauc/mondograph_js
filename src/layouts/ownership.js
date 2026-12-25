@@ -158,7 +158,7 @@ function read(graph, opts, center) {
   return { main, charges, outer, charged };
 }
 
-/** Owners who share another holding stay together, so its lines are short. */
+/** Owners who share another holding stand together. */
 function clusters(main, outer) {
   const group = new Map(main.map((m, i) => [m.id, i]));
   const root = (i) => { while (group.get(main[i].id) !== i) i = group.get(main[i].id); return i; };
@@ -178,7 +178,7 @@ function arrange(data, o) {
   // Folded holdings wait behind a "+N" outside each owner; where the window is too narrow for that, below the card.
   const below = !!S && !open && W - 18 < 0.94 * (S.hero[0] + 2 * (S.gapA + S.own[0] + TOGGLE.gap + TOGGLE.w));
   const some = S ? 3 : 2;                                    // holdings shown per owner before "+N"
-  const first = new Map();                                   // holding → column its card is in
+  const listed = new Set();                                  // holdings that have a card
   const size = (n, h, gap) => (n ? n * h + (n - 1) * gap : 0);
   const count = (m) => {
     const all = data.outer.get(m.id), heirs = all.filter(t => t.kind === 'heir').length;      // asked for, so never behind a "+N"
@@ -189,17 +189,17 @@ function arrange(data, o) {
   const along = (t, route) => t.all.forEach((e, i) => routes.set(e.id, i ? { ...route, twin: true } : route));
 
   /**
-   * What is drawn with an owner in column `col`. A holding shared with an
-   * owner before is linked when it stands in the same column; otherwise it is
-   * listed again, which is easier to follow than a line across the picture.
+   * What is drawn with an owner. A holding shared with an owner before is listed
+   * again, with this owner's share: one card for both could show only one of the
+   * shares, and lines from both would seem to lead to all that hangs on them.
    */
-  const holdingsOf = (m, col) => {
+  const holdingsOf = (m) => {
     const all = data.outer.get(m.id), n = count(m), list = [];
     for (const t of all.slice(0, n)) {
-      if (!first.has(t.id)) { first.set(t.id, col); list.push({ id: t.id, t }); }
-      else if (!S || first.get(t.id) !== col) { const id = `also:${m.id}:${t.id}`; list.push({ id, t, also: true }); again.push({ id, t, by: m.id }); }
+      if (!listed.has(t.id)) { listed.add(t.id); list.push({ id: t.id, t }); }
+      else { const id = `also:${m.id}:${t.id}`; list.push({ id, t, also: true }); again.push({ id, t, by: m.id }); }
     }
-    toggles.push({ id: `holdings:${m.id}`, of: m.id, col, all, n, opened: opened.get(`holdings:${m.id}`) === true });
+    toggles.push({ id: `holdings:${m.id}`, of: m.id, hidden: all.slice(n).map(t => t.id), opened: opened.get(`holdings:${m.id}`) === true });
     return list;
   };
   const put = (id, x, y, w, h, variant, role, t) => {
@@ -234,7 +234,7 @@ function arrange(data, o) {
       }
     }
     for (const d of sides) {
-      d.rows = d.list.map((m) => { const list = holdingsOf(m, d.s); return { m, list, h: tall(m, list.length) }; });
+      d.rows = d.list.map((m) => { const list = holdingsOf(m); return { m, list, h: tall(m, list.length) }; });
       d.h = d.rows.reduce((h, r) => h + r.h + S.v, 0);
     }
     // the stub for further owners closes the shorter column
@@ -284,7 +284,7 @@ function arrange(data, o) {
       put(m.id, x, c.y + oh / 2, cw, oh, cw >= 200 ? 'side' : 'narrow', ROLE[m.kind] ?? 'link', m);
       along(m, { t: 'spine', a: center, b: m.id });
       c.y += oh;
-      const list = holdingsOf(m, c.s);
+      const list = holdingsOf(m);
       for (const it of list) {
         c.y += vi;
         putHolding(x + 9, c.y + ih / 2, cw - 18, ih, 'line', it);
@@ -304,8 +304,7 @@ function arrange(data, o) {
       c.y += 34;
     }
   }
-  for (const t of toggles) t.hidden = t.all.slice(t.n).map(x => x.id).filter(id => !S || first.get(id) !== t.col);
-  return { pos, cards, routes, toggles, spots, again, first, rest, side };
+  return { pos, cards, routes, toggles, spots, again, rest, side };
 }
 
 /** Size of a drawing relative to the window: 1 = fills it, less = it has to be scaled down. */
@@ -395,15 +394,12 @@ export function ownership(input, opts) {
     if (!spot.inline) out.links.push({ id: `link:${id}`, from: of, to: id, route: { t: 'elbow', a: of, b: id, axis: 'x' }, stem: true });
   }
 
-  // Everything else between two shown cards: a holding in the owner's own
-  // column gets its line, the rest a curve that shows on demand.
-  const tie = opts.tieOf ?? tieOf, colOf = (id) => Math.sign(r.pos.get(id)?.x ?? 0);
+  // Everything else between two shown cards: a curve that shows on demand.
+  const tie = opts.tieOf ?? tieOf;
   for (const e of graph.edges) {
     if (out.routes.has(e.id) || out.omit.has(e.id) || !r.cards.has(e.from) || !r.cards.has(e.to)) continue;
-    const outer = r.first.has(e.to) ? e.to : r.first.has(e.from) ? e.from : null, owner = outer === e.to ? e.from : e.to;
-    if (outer && form !== 'stack' && tie(e) === 'holds' && r.cards.get(owner).role === 'owner' && r.first.get(outer) === colOf(owner)) {
-      out.routes.set(e.id, { t: 'elbow', a: owner, b: outer, axis: 'x', at: 0.5 });
-    } else { out.routes.set(e.id, { t: 'arc', a: e.from, b: e.to, arrow: !!e.directed && !tie(e) }); out.quiet.add(e.id); }
+    out.routes.set(e.id, { t: 'arc', a: e.from, b: e.to, arrow: !!e.directed && !tie(e) });
+    out.quiet.add(e.id);
   }
   for (const id of byId.keys()) if (!r.pos.has(id) && !out.collapsed.has(id)) out.collapsed.set(id, null);
   out.variant = form === 'stack' ? 'stack' : 'columns';

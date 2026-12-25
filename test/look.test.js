@@ -15,7 +15,8 @@ for (const name of ['names', 'genealogy', 'estate']) for (const mode of ['light'
     const t = resolveTheme(name, mode), c = t.card;
     const text = [['label', t.nodeLabel, t.nodeFill], ['second line', t.nodeSubLabel, t.nodeFill], ['on paper', t.nodeLabel, t.background], ['second line on paper', t.nodeSubLabel, t.background],
       ['centre', t.centerInk, t.centerFill], ['centre, second line', t.centerSub, t.centerFill], ['main card', c.mainInk, c.mainFill], ['main card, second line', c.mainMuted, c.mainFill],
-      ['hero', c.heroInk, c.heroFill], ['hero, second line', c.heroMuted, c.heroFill], ['charge', t.danger, t.nodeFill], ['spelling', t.chipInk, t.chipFill]];
+      ['hero', c.heroInk, c.heroFill], ['hero, second line', c.heroMuted, c.heroFill], ['charge', t.danger, t.nodeFill], ['spelling', t.chipInk, t.chipFill],
+      ...Object.entries(t.edgeFamilies).filter(([f]) => /^F[1-8]$/.test(f)).map(([f, e]) => [`name of sector ${f}`, e.stroke, t.background])];
     for (const [what, a, b] of text) assert.ok(contrast(a, b) >= 4.5, `${what}: ${contrast(a, b).toFixed(2)}`);
     const signs = [...Object.entries(t.genderColors), ...Object.entries(t.typeColors), ...Object.entries(t.edgeFamilies).filter(([f]) => /^F[1-8]$/.test(f)).map(([f, e]) => [f, e.stroke]), ['focus', t.focusRing], ['path', t.path]];
     for (const [what, a] of signs) for (const b of [t.nodeFill, t.background]) assert.ok(contrast(a, b) >= 3, `${what}: ${contrast(a, b).toFixed(2)}`);
@@ -79,6 +80,15 @@ test('in a narrow row the icon gives way before the name is cut', () => {
   assert.equal(icons(row('Ana Kos')), 1);
   assert.equal(icons(row('Marija Horvatić')), 0);
   assert.ok(!row('Marija Horvatić').cut);
+});
+
+test('a name with more to say about it than fits in one row gets two; a share stays beside the name', () => {
+  const row = (label, w, link) => cardFace({ id: 'a', type: 'person', label }, { variant: 'line', role: /\//.test(link.label) ? 'holds' : 'lead', tie: /\//.test(link.label) ? 'holds' : 'heir', links: [link], w, h: 36 }, { ...env(), theme: resolveTheme('estate') });
+  const heir = { type: 'heir', label: 'possible heir' }, one = texts(row('Ana Kos', 300, heir)), two = texts(row('Marija Horvatić-Perković', 210, heir));
+  assert.deepEqual(two.map(o => o.t), ['Marija Horvatić-Perković', 'possible heir']); assert.ok(two[1].y > two[0].y + 8, 'one below the other');
+  assert.ok(Math.abs(one.find(o => o.t === 'Ana Kos').y - one.find(o => o.t === 'possible heir').y) < 2, 'in one row where there is room');
+  const share = texts(row('Marija Horvatić', 156, { type: 'owns', label: '1/4' }));
+  assert.ok(share.some(o => o.t === '1/4') && Math.abs(share[0].y - share[share.length - 1].y) < 3);
 });
 
 test('small helpers: life span, initials, ink on a fill', () => {

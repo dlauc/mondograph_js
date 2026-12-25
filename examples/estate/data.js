@@ -18,7 +18,7 @@ export const owners = [
   { id: 'o2', name: 'Josip Horvatić', type: 'person' },
   { id: 'o3', name: 'Ana Perković', type: 'person' },
   { id: 'o4', name: 'Ivan Perković', type: 'person', late: true },
-  { id: 'o5', name: 'Jadran Gradnja d.o.o.', type: 'company' },
+  { id: 'o5', name: 'Primjer Gradnja d.o.o.', type: 'company' },
   { id: 'o6', name: 'Općina Primjerovo', type: 'institution' },
   { id: 'o7', name: 'Stjepan Kos', type: 'person' },
   { id: 'o8', name: 'Dragica Kos', type: 'person' },

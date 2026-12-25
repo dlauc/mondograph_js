@@ -34,7 +34,7 @@ export function defaultDescribeNode(node, ctx = {}) {
   const s = ctx.strings ?? EN;
   if (node.type === 'stub' && node.toggle === 'also') return [s.also(1, ctx.ofLabel ?? node.label), node.share].filter(Boolean).join(', ');
   if (node.type === 'stub' && node.toggle) return node.open ? s.hide(ctx.ofLabel ?? '') : s[node.toggle](node.count, ctx.ofLabel ?? '');
-  const parts = [node.type === 'stub' && !(node.count == null && node.label) ? s.more(node.count ?? '', node.family && node.family !== 'holds' ? node.family : '').trim() : nameOf(node)];
+  const parts = [node.type === 'stub' && !(node.count == null && node.label) ? s.more(node.count ?? '', ctx.familyLabel ?? (node.family && node.family !== 'holds' ? node.family : '')).trim() : nameOf(node)];
   const about = [lifeSpan(node).replace(/^\* /, `${s.born} `).replace(/^† /, `${s.died} `), node.sub, node.note].filter(Boolean);
   if (node.type !== 'stub') parts.push(...about.filter((x, i) => about.indexOf(x) === i));
   if (ctx.isCenter) parts.push(s.centre);
@@ -126,7 +126,7 @@ export class A11yMirror {
   _describeNode(node, ctx) {
     const fn = this.opts.describeNode ?? defaultDescribeNode;
     return fn(node, { ...ctx, node, tieOf: this.host.tieOf, strings: this.s, ofLabel: node.type === 'stub' && node.of != null ? this.host.labelOf?.(node.of) : undefined,
-      describeEdge: this.opts.describeEdge ?? defaultDescribeEdge });
+      familyLabel: node.type === 'stub' ? this.host.familyLabel?.(node.family) : undefined, describeEdge: this.opts.describeEdge ?? defaultDescribeEdge });
   }
   _describeEdge(edge, ctx) {
     return (this.opts.describeEdge ?? defaultDescribeEdge)(edge, { ...ctx, tieOf: this.host.tieOf, strings: this.s });
@@ -192,7 +192,7 @@ export class A11yMirror {
     const { nodes } = this.host.getScene();
     const c = nodes.find(n => n.id === centerId);
     if (c) {
-      const total = this.host.neighbours(centerId).length;
+      const total = this.host.neighbours(centerId).filter(x => x.edge).length;
       this.announce(`${this._describeNode(c, { isCenter: true })}, ${this.s.linked(total)}`);
     }
   }
@@ -229,7 +229,7 @@ export class A11yMirror {
       const nbs = this.host.neighbours(this.anchorId);
       const i = nbs.findIndex(x => x.id === id);
       const anchor = nodes.find(n => n.id === this.anchorId);
-      if (i >= 0) return this._describeNode(node, { edge: nbs[i].edge, edges: nbs[i].edges, anchor, index: i + 1, total: nbs.length, isCenter: id === centerId });
+      if (i >= 0) return this._describeNode(node, { ...(nbs[i].edge && { edge: nbs[i].edge, edges: nbs[i].edges, anchor }), index: i + 1, total: nbs.length, isCenter: id === centerId });
     }
     return this._describeNode(node, { ...this.host.reasonOf?.(id), isCenter: id === centerId });
   }

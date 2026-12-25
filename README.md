@@ -102,7 +102,7 @@ new MondoGraph({
     nodes: [
       { id: 'p1', type: 'parcel', label: '1204/3', sub: 'Primjerovo · 1.840 m²' },
       { id: 'o1', type: 'person', label: 'Marija Horvatić' },
-      { id: 'o2', type: 'company', label: 'Jadran Gradnja d.o.o.' },
+      { id: 'o2', type: 'company', label: 'Primjer Gradnja d.o.o.' },
       { id: 'b1', type: 'bank', label: 'Primjer Banka d.d.' },
     ],
     edges: [
@@ -219,8 +219,8 @@ library is random: the same data gives the same picture.
   not fit the tree are drawn as thin curves.
 - **`ownership`**: the parcel (or an owner) in the middle, owners in order of
   their share on both sides, or below it on a phone, charges under it, and
-  their other holdings outside. A holding of two owners on different sides is
-  listed with each. (`holdings`, `maxOwners`, `showHeirs`, `tieOf`, `form`.)
+  their other holdings outside. What two owners both hold is listed with each
+  of them, with that owner's share. (`holdings`, `maxOwners`, `showHeirs`, `tieOf`, `form`.)
 
 After a radial or layered layout, names that would overlap are moved apart,
 and the rings take the shape of the window. More than 150 names are placed one
@@ -233,12 +233,16 @@ positions are never changed, and it starts at 1×: x and y are pixels.
 
 ## View, buttons and gestures
 
-The graph starts with everything in view. Where that would be too small to
-read, it starts with the part around the centre. The view follows the content
-until the reader moves it.
+The graph starts with everything in view, clear of the buttons where that is
+possible. Where it would be too small to read, it starts with the part around
+the centre. The view follows the content until the reader moves it. When the
+window changes, for example when a phone is turned, the chosen node stays in
+sight, and a view the reader has moved keeps its zoom.
 
-- **Buttons**: zoom, fit (press again for everything), full screen, and
+- **Buttons**: zoom, fit (press again for the starting view), full screen, and
   `controls: { back: true }` for a way back. `controls: false` leaves them out.
+  They lie flat in a graph that is tall and narrow, or very low, and stand
+  upright in any other.
 - **Mouse**: drag to move, click to choose, double click on an empty spot to zoom.
 - **Touch**: two fingers move and zoom. On a trackpad, a pinch zooms.
 - **Wheel and one finger** belong to the page where the page can scroll, so
@@ -300,7 +304,7 @@ Call `graph.refreshTheme()` after the page changed them.
 | `back()`, `canGoBack`, `history` | the re-centre history |
 | `setShowSuppressed(bool)` | show suppressed edges and chips |
 | `fitView({whole?})`, `resetView()` | the starting view, or everything |
-| `reveal(id, {left, top, right, bottom})` | bring a node into view, clear of what covers the edges |
+| `reveal(id \| ids, {left, top, right, bottom})` | bring nodes into view, clear of the buttons and of what covers the edges |
 | `panBy(dx, dy)`, `zoomTo(scale, x?, y?)`, `view` | move the view |
 | `positionOf(id)`, `toScreen(x, y)` | layout position; layout → pixels |
 | `toggleFullscreen()`, `isFullscreen` | full screen (also on iPhone) |

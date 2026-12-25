@@ -103,18 +103,30 @@ export class Controls {
     this.el.className = `mg-ui mg-controls${this.row ? ' mg-row' : ''}`;
   }
 
-  /** Lie flat along the edge of a narrow or low graph, where a column would cover too much; stand upright otherwise. */
-  arrange(W, H) {
-    const row = W < 560 || H < 460;
+  /**
+   * Take from the longer side: lie flat in a tall narrow graph, stand upright otherwise, unless it is too
+   * low for that. `keep`: stay as they are if there is room.
+   */
+  arrange(W, H, keep = false) {
+    const low = H < this._length() + 2 * EDGE, row = low || (keep ? this.row : W < 560 && H > 1.35 * W);
     if (row !== this.row) { this.row = row; this._style(); }
+  }
+
+  /** From end to end: the buttons with the lines between and around them. */
+  _length() {
+    const n = Object.keys(this.buttons).length;
+    return n * (this.coarse ? 44 : 36) + n + 1;
   }
 
   /** The screen rectangle the buttons cover, with some air. */
   box(W, H) {
     const n = Object.keys(this.buttons).length;
     if (!n) return null;
-    const size = this.coarse ? 44 : 36, long = n * size + n + 1, w = (this.row ? long : size + 2) + EDGE + 6, h = (this.row ? size + 2 : long) + EDGE + 6;
     const p = this.o.position ?? 'bottom-right', left = p.endsWith('left'), top = p.startsWith('top');
+    // In full screen they also keep clear of a phone's notch: ask where they stand.
+    const css = this.full && typeof getComputedStyle !== 'undefined' ? getComputedStyle(this.el) : null, off = (side) => parseFloat(css?.[side]) || EDGE;
+    const size = (this.coarse ? 44 : 36) + 2, long = this._length();
+    const w = (this.row ? long : size) + off(left ? 'left' : 'right') + 6, h = (this.row ? size : long) + off(top ? 'top' : 'bottom') + 6;
     return { x0: left ? 0 : W - w, x1: left ? w : W, y0: top ? 0 : H - h, y1: top ? h : H, w, h, left, top };
   }
 

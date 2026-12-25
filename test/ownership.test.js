@@ -219,7 +219,7 @@ test('a share never disappears from a card, however long it is', () => {
 });
 
 test('the name of an owner comes before a share at the edge: it moves below instead of cutting the name', () => {
-  const f = face([{ type: 'owns', label: '1/2 of 3/8 of 1/2' }], { w: 196, h: 58 }, { label: 'Jadran Gradnja d.o.o.' });
+  const f = face([{ type: 'owns', label: '1/2 of 3/8 of 1/2' }], { w: 196, h: 58 }, { label: 'Primjer Gradnja d.o.o.' });
   assert.ok(!f.cut, f.texts.join('|')); assert.ok(f.texts.includes('1/2 of 3/8 of 1/2'));
   const late = face([{ type: 'owns', label: '1/8' }], { w: 196, h: 58 }, { label: 'Ivan Perković', sub: 'deceased' });
   assert.ok(late.texts.includes('deceased') && !late.cut, late.texts.join('|'));
@@ -278,11 +278,19 @@ test('a name that is empty does not break the page', () => {
   }
 });
 
-test('a holding shared by owners on different sides is listed with each of them', () => {
-  const out = lay({ W: 390, H: 844, holdings: true });
-  const again = out.stubs.filter(s => s.toggle === 'also');
-  assert.ok(again.some(s => s.of === 'p2'), 'p2 belongs to two owners');
-  for (const s of again) { assert.ok(out.has(s.of), s.of); assert.equal(out.cards.get(s.id).role, 'also'); }
+test('a holding that several owners share is listed with each of them, with the share of that owner, and no line crosses from one to the other', () => {
+  for (const [W, H] of SIZES) {
+    const out = lay({ W, H, holdings: true, maxOwners: 99 }), again = out.stubs.filter(s => s.toggle === 'also');
+    assert.ok(again.some(s => s.of === 'p2'), 'p2 belongs to two owners');
+    for (const s of again) { assert.ok(out.has(s.of), s.of); assert.equal(out.cards.get(s.id).role, 'also'); }
+    // Every share on record is on a card beside its owner, once.
+    const listed = [...out.cards].filter(([, c]) => /^(holds|also)$/.test(c.role)).map(([id, c]) => `${c.links[0].from} ${id.replace(/^also:[^:]+:/, '')} ${c.links[0].label}`).sort();
+    const owners = new Set([...out.cards].filter(([, c]) => c.role === 'owner').map(([id]) => id));
+    assert.deepEqual(listed, demo.shares.filter(([o, p]) => owners.has(o) && p !== 'p1').map(([o, p, s]) => `${o} ${p} ${s}`).sort(), `${W}×${H}`);
+    // A holding has one line at most: the others are listed again.
+    const lines = [...out.routes].filter(([id]) => !out.quiet.has(id)).map(([, r]) => r.b);
+    for (const p of demo.parcels) assert.ok(lines.filter(b => b === p.id).length <= 1, `${p.id} at ${W}×${H}`);
+  }
 });
 
 test('a parcel with a charge of its own is marked', () => {

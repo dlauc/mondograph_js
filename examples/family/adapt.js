@@ -1,7 +1,7 @@
-// Turn examples/ui_sample_network.json (gdict-style src/predicate/dst) into
-// mondograph data the way the Name Family Explorer will: predicates map to
-// display families F1–F9, F1 (same name, other script) becomes chips on the
-// node instead of edges, and language families become hulls.
+// Turn examples/ui_sample_network.json (edges as src, predicate, dst) into
+// mondograph data: predicates map to the families F1–F9, F1 (same name, other
+// script) becomes chips on the node instead of edges, and language families
+// become hulls.
 // The provenance / status / certainty values are illustrative only.
 
 export const FAMILY_OF = {
@@ -13,7 +13,7 @@ export const FAMILY_OF = {
   'masculine-of': 'F6', 'feminine-of': 'F6', 'opposite-gender-of': 'F6',
   'variant-of': 'F7',
   'derived-from': 'F8', 'borrowed-from': 'F8', 'compound-of': 'F8', 'contains-element': 'F8', 'patronymic-of': 'F8',
-  // kept out of the family view (plan §4.2)
+  // not a relation between names
   'named-after': null,
 };
 
@@ -32,7 +32,7 @@ const WORDING = {
   'religious-name-of': 'religious name of',
 };
 
-// direction mapping for the lineage view: ancestor above (plan §4.5)
+// for the lineage view, with the ancestor above
 const ANCESTOR_IS_OBJECT = new Set(['derived-from', 'borrowed-from', 'compound-of', 'contains-element', 'patronymic-of']);
 
 const LANG_GROUP = {

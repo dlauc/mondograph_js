@@ -346,6 +346,8 @@ export interface DescribeContext {
   strings?: Strings;
   /** Toggles: name of the node the branch belongs to. */
   ofLabel?: string;
+  /** "+N" of a sector: the sector's name, from `sectorLabels`. */
+  familyLabel?: string;
   describeEdge?: (edge: ResolvedEdge, ctx: DescribeContext) => string;
 }
 
@@ -395,7 +397,7 @@ export type ColorScheme = 'light' | 'dark' | 'auto';
 export interface ControlsOptions {
   /** Zoom in and zoom out. Default true. */
   zoom?: boolean;
-  /** Fit to view; pressed again, everything. Default true. */
+  /** Everything in view; pressed again, the starting view, large enough to read. Default true. */
   fit?: boolean;
   /** Default true. */
   fullscreen?: boolean;
@@ -571,8 +573,8 @@ export class MondoGraph {
   fitView(opts?: { whole?: boolean; animate?: boolean }): void;
   /** Back to the starting view (with `fit: false`: 1× at the canvas centre). */
   resetView(): void;
-  /** Move as little as needed so that a node is on screen, clear of what covers the graph's edges (px). */
-  reveal(id: string, inset?: { left?: number; top?: number; right?: number; bottom?: number }): void;
+  /** Move as little as needed so that a node, or several, is on screen, clear of the buttons and of what covers the graph's edges (px). */
+  reveal(id: string | string[], inset?: { left?: number; top?: number; right?: number; bottom?: number }): void;
   panBy(dx: number, dy: number): void;
   zoomTo(scale: number, screenX?: number, screenY?: number, opts?: { animate?: boolean }): void;
   toggleFullscreen(): void;

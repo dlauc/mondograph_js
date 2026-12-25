@@ -1,12 +1,12 @@
-// Names and how they are related, as on mondonomo.ai: the family of one name
-// in sectors, its lineage in layers, and the way from any name to the one in
-// the middle.
+// Names and how they are related: the family of one name in sectors, its
+// lineage in layers, and the way from any name to the one in the middle.
 import { MondoGraph } from '../../dist/mondograph.esm.js';
 import { adapt, neighbourhood, FAMILY_LABEL } from '../family/adapt.js';
 import { $, esc, asked, scheme, schemeSwitch, detailsPanel, tabs, table } from '../shared/demo.js';
 
 const DATA = adapt(await (await fetch('../ui_sample_network.json')).json());
-const STARTS = [['radovan-hr', 'Radovan'], ['friedrich-de', 'Friedrich'], ['muhammad-ar', 'Muhammad'], ['hiroshi-rom', 'Hiroshi']];
+for (const e of DATA.edges) if (e.status === 'suppressed') e.status = 'open';      // a made-up mark; here every name says how it is related
+const STARTS = [['radovan-hr', 'Radovan'], ['friedrich-de', 'Friedrich'], ['muhammad-ar', 'Muhammad'], ['hiroshi-ja-kanji-kan', '寛 (Hiroshi)']];
 const RELATIONS = ['F2', 'F3', 'F4', 'F7', 'F5', 'F6', 'F8'];          // clockwise from the top
 const SOURCE = { recorded: 'recorded', community: 'added by readers', modelled: 'suggested by a model', unknown: 'source unknown' };
 const GENDER = { M: 'masculine', F: 'feminine', U: 'both genders' };
@@ -21,7 +21,7 @@ const sentence = (e) => { const [a, how, b] = e.label.split(' — '); return `<b
 
 let view = asked('view', ['family', 'lineage', 'list'], 'family'), centre = asked('name', DATA.nodes.map((n) => n.id), 'radovan-hr'), graph = null;
 const on = new Set(RELATIONS);
-const details = detailsPanel($('#panel'), { onClose: () => { graph.selectNode(null); $('#other').value = ''; } });
+const details = detailsPanel($('#panel'), { graph: () => graph, onClose: () => { graph.selectNode(null); graph.selectEdge(null); $('#other').value = ''; } });
 
 const near = (id) => (view === 'lineage' ? neighbourhood(DATA, id, 3, (e) => e.family === 'F8') : neighbourhood(DATA, id, 2));
 
@@ -43,27 +43,31 @@ function build() {
     ariaLabel: 'Names and how they are related', drawerId: 'panel',
     describeEdge: (e) => e.label.replaceAll(' — ', ' '),
     renderEdgeTooltip: (e) => sentence(e),
-    onSelect: (n) => (n ? showName(n) : details.hide()),
-    onEdgeSelect: (e) => e && details.show(`<h2>${esc(FAMILY_LABEL[e.family])}</h2><p>${sentence(e)}</p>
-      <p class="meta">${SOURCE[e.provenance]}${e.certainty === 'uncertain' ? ' · uncertain' : ''}${e.status === 'disputed' ? ' · disputed' : ''}</p>`),
+    onFullscreenChange: (on) => details.fullscreen(on),
+    onSelect: (n) => { if (n) showName(n); else { details.hide(); $('#other').value = ''; } },
+    onEdgeSelect: (e) => (!e ? details.hide() : details.show(`<h2>${esc(FAMILY_LABEL[e.family])}</h2><p>${sentence(e)}</p>
+      <p class="meta">${SOURCE[e.provenance]}${e.certainty === 'uncertain' ? ' · uncertain' : ''}${e.status === 'disputed' ? ' · disputed' : ''}</p>`)),
     onChipSelect: (n, chip) => details.show(chip.overflow
       ? `<h2>More spellings of ${name(n)}</h2><p>${chip.hidden.map((c) => name(c)).join(', ')}</p>`
       : `<h2>${name(chip)}</h2><p>Another spelling of ${name(n)}.</p>`),
-    onCenterChange: (id) => { centre = id; describePage(); },
+    onCenterChange: (id) => { centre = id; filter(); describePage(); },
   });
   graph.setCenter(centre);
   filter();
 }
 
 function describePage() {
-  const c = nameOf(centre), others = near(centre).nodes.filter((n) => n.id !== centre);
+  const c = nameOf(centre), around = near(centre), others = around.nodes.filter((n) => n.id !== centre);
+  const close = new Set([centre, ...around.edges.filter(direct).flatMap((e) => [e.from, e.to])]);
+  /** Whom a link is about: the one farther from the middle, else the one its sentence begins with. */
+  const about = (e) => { const [a, b] = e.family === 'F8' ? [e.to, e.from] : [e.from, e.to]; return a === centre || (close.has(a) && !close.has(b)) ? b : a; };
   $('#who').textContent = c.label;
   if (!STARTS.some(([id]) => id === centre)) STARTS.push([centre, c.label]);
   $('#name').innerHTML = STARTS.map(([id, label]) => `<option value="${id}"${id === centre ? ' selected' : ''}>${esc(label)}</option>`).join('');
   $('#other').innerHTML = `<option value="">Compare with</option>${others.map((n) => `<option value="${n.id}">${esc(n.label)}${n.lang ? ` (${esc(language(n.lang))})` : ''}</option>`).join('')}`;
   $('#list').innerHTML = table(`Names related to ${name(c)}`, ['Name', 'Language', 'Relation', 'How', 'Source'],
-    near(centre).edges.filter((e) => on.has(e.family)).sort((a, b) => direct(b) - direct(a)).map((e) => {
-      const n = nameOf(e.from === centre ? e.to : e.from);
+    around.edges.filter((e) => on.has(e.family)).sort((a, b) => direct(b) - direct(a)).map((e) => {
+      const n = nameOf(about(e));
       return [name(n), esc(language(n.lang)), FAMILY_LABEL[e.family], sentence(e), SOURCE[e.provenance]];
     }));
 }
@@ -77,7 +81,7 @@ function showName(n) {
   details.show(`<h2>${name(n)}</h2>
     <p class="meta">${[language(n.lang), GENDER[n.gender], n.ipa ? `/${esc(n.ipa)}/` : ''].filter(Boolean).join(' · ')}</p>
     ${spellings ? `<p>Also written ${spellings}</p>` : ''}
-    ${middle ? '<p class="note">Pick any other name to see how the two are related. Double-click, or use the button there, to put it in the middle.</p>' : ''}
+    ${middle ? '<p class="note">Pick any other name to see how the two are related. ' + (matchMedia('(pointer: coarse)').matches ? 'Use the button there' : 'Double-click, or use the button there,') + ' to put it in the middle.</p>' : ''}
     ${way ? `<h3>How it is related to ${name(c)}</h3><ol class="way">${way.edges.map((e) => `<li style="--c:var(--${e.family})">${sentence(e)}<small>${FAMILY_LABEL[e.family]}, ${SOURCE[e.provenance]}</small></li>`).join('')}</ol>` : ''}
     ${middle ? '' : `<button type="button" class="act" data-centre="${n.id}">Put ${name(n)} in the middle</button>`}`,
   graph.selectedNode?.id === n.id);
@@ -86,7 +90,7 @@ function showName(n) {
 }
 
 function filter() {
-  const all = on.size === RELATIONS.length, linked = new Set();
+  const all = view === 'lineage' || on.size === RELATIONS.length, linked = new Set();
   for (const e of near(centre).edges) if (on.has(e.family)) linked.add(e.from).add(e.to);
   graph.setFilter(all ? null : { edge: (e) => on.has(e.family), node: (n) => n.type === 'stub' || linked.has(n.id) });
 }
@@ -124,7 +128,7 @@ tabs($('#view'), view, (v) => {
   view = v;
   $('#list').hidden = v !== 'list';
   $('#relations').hidden = v === 'lineage';
-  if (v !== 'list' && v !== was) { details.hide(); build(); }
+  if (v !== was && (v !== 'list' || was === 'lineage')) { details.hide(); build(); }      // the list goes with the family
 });
 schemeSwitch($('#scheme'), (mode) => { graph.setColorScheme(mode); paintLegend(); });
 

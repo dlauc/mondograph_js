@@ -167,6 +167,7 @@ export function cardFace(node, card, env) {
     return `${told[0]} +${told.length - 1}`;
   };
   const noteInk = tie === 'charge' && role !== 'also' ? danger : muted;
+  const noted = variant === 'line' && tie !== 'holds' ? about(w - 20, 10.5) : '';
 
   if (role === 'kin') {
     const sex = sexOf(node);
@@ -215,6 +216,9 @@ export function cardFace(node, card, env) {
       if (pct && wide(part.t, part.size, 700) + wide(pct, 11, 400) + 8 <= sw) ops.push(text(-L - 10, y + 12.5 * 0.35, pct, 11, 400, muted, font, 'right'));
     }
     bar(-T - 8);
+  } else if (variant === 'line' && noted && wide(label, 12, 600) + wide(noted, 11, 400) + 10 > w - 21) {
+    // No share, and the name and what is said of it do not fit in one line: one below the other.
+    ops.push(...stacked(L + 10, [...rows(label, 12, 14.5, again ? 500 : 600, ink, font, w - 20, 1), ...rows(noted, 10.5, 13, 400, noteInk, font, w - 20, 1)]));
   } else if (variant === 'line') {
     // One line: the name, and at the right the share (or the charge), of which the name leaves at least half the card.
     const lock = card.charged ? 15 : 0, say = share || (tie === 'holds' ? '' : about(w * 0.55 - 11, 11));

@@ -25,7 +25,7 @@ const MONDONOMO = {
     Italian:      '#eab308',
   },
 
-  // Premium Mondonomo database relationship types
+  // Relation types, for edges that say `type`
   edgeTypes: {
     derives_from:    { stroke: '#02b9b9', dash: [],      width: 2.0, arrow: true,  animate: false },
     cognate_of:      { stroke: '#a855f7', dash: [4, 4],  width: 1.6, arrow: false, animate: false },
@@ -39,7 +39,7 @@ const MONDONOMO = {
     _fallback:       { stroke: '#64748b', dash: [3, 3],  width: 1.2, arrow: false, animate: false },
   },
 
-  // Display families (Name Family Explorer F1–F9). Colour per family; the
+  // Families of relations, F1–F9. Colour per family; the
   // stroke pattern comes from provenance, not from here.
   edgeFamilies: {
     F1:       { stroke: '#00d2ff', dash: [1, 2], width: 1.3, arrow: false },

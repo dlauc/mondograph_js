@@ -10,14 +10,14 @@ const TEXT = {
     title: (x) => (x.number ? `Čestica ${x.number}` : x.name), sub: 'Izmišljeni podaci. Odaberite karticu za pojedinosti, „+2” za ostalo.',
     graph: 'Graf', list: 'Popis', dark: 'Tamni prikaz', pick: 'U središtu', details: 'Pojedinosti', close: 'Zatvori',
     legend: { parcel: 'čestica', person: 'osoba', company: 'tvrtka ili javno tijelo', charge: 'teret' }, heirs: 'Mogući nasljednici (neprovjereno)',
-    coowners: 'Suvlasnici', holds: 'Vlasništvo', burdens: 'Tereti', leads: 'Mogući nasljednici', heir: 'moguće nasljedstvo', lead: 'Trag, a ne podatak iz zemljišne knjige.', centre: (x) => `Prikaži u središtu: ${x}`, share: 'Udio', also: 'Druge čestice',
+    coowners: 'Suvlasnici', holds: 'Vlasništvo', burdens: 'Tereti', leads: 'Mogući nasljednici', heir: 'moguće nasljedstvo', lead: 'Trag, a ne podatak iz zemljišne knjige.', centre: (x) => `Prikaži u središtu: ${x}`, share: 'Udio', also: 'Druge čestice', note: 'Napomena',
   },
   en: {
     parcel: 'Parcel', owner: 'Owner', person: 'Person', company: 'Company', institution: 'Public body', late: 'deceased', charge: 'Mortgage', bank: 'Bank',
     title: (x) => (x.number ? `Parcel ${x.number}` : x.name), sub: 'Made-up data. Pick a card for details, “+2” for the rest.',
     graph: 'Graph', list: 'List', dark: 'Dark mode', pick: 'In the middle', details: 'Details', close: 'Close',
     legend: { parcel: 'parcel', person: 'person', company: 'company or public body', charge: 'charge' }, heirs: 'Possible heirs (unverified)',
-    coowners: 'Co-owners', holds: 'Holds', burdens: 'Charges', leads: 'Possible heirs', heir: 'possible heir', lead: 'A lead, not an entry in the land register.', centre: (x) => `Put ${x} in the middle`, share: 'Share', also: 'Other parcels',
+    coowners: 'Co-owners', holds: 'Holds', burdens: 'Charges', leads: 'Possible heirs', heir: 'possible heir', lead: 'A lead, not an entry in the land register.', centre: (x) => `Put ${x} in the middle`, share: 'Share', also: 'Other parcels', note: 'Note',
   },
 };
 const ICONS = { parcel: 'M4 8 13 4 20 9 17 19 7 20ZM13 4 11 13 4 8M11 13 17 19', person: 'M12 4.2a3.6 3.6 0 1 1 0 7.2 3.6 3.6 0 0 1 0-7.2ZM5 20c0-3.9 3.1-6.2 7-6.2s7 2.3 7 6.2',
@@ -56,6 +56,7 @@ function build() {
     data: data(), centerId: centre,
     nodeClick: 'select', controls: { back: true },
     ariaLabel: t().details, drawerId: 'panel',
+    onFullscreenChange: (on) => details.fullscreen(on),
     onSelect: (n) => (n ? showDetails(n.id) : details.hide()),
     onCenterChange: (id) => { centre = id; describePage(); },
   });
@@ -73,7 +74,7 @@ function showDetails(id) {
   details.filled = true;
   details.show(`<h2>${esc(t().title(x))}</h2><p class="meta">${esc(kind)}</p>
     ${graph && id !== graph.centerId ? `<button type="button" class="act" data-centre="${id}">${esc(t().centre(nameOf(id)))}</button>` : ''}
-    ${block(t().coowners, by.map(([o, , s]) => row(o, size(s))))}
+    ${block(by.length > 1 ? t().coowners : t().owner, by.map(([o, , s]) => row(o, size(s))))}
     ${block(t().holds, held.map(([, p, s]) => row(p, size(s))))}
     ${block(t().burdens, charges.filter((c) => c[1] === id || c[0] === id).map(([b, p, sum]) => row(b === id ? p : b, euros(sum))))}
     ${showHeirs ? block(t().leads, heirs.filter((h) => h.of === id).map((h) => row(h.id, ''))) : ''}
@@ -87,15 +88,25 @@ function describePage() {
   document.documentElement.lang = lang;
   $('#who').textContent = l.title(c);
   $('#sub').textContent = l.sub;
-  $('#centre').innerHTML = [[l.parcel, parcels], [l.owner, owners]].map(([head, list]) => `<optgroup label="${head}">${list.map((x) =>
+  $('#centre').innerHTML = [[l.parcel, parcels], [l.owner, owners], [l.bank, banks], ...(showHeirs ? [[l.leads, heirs]] : [])].map(([head, list]) => `<optgroup label="${head}">${list.map((x) =>
     `<option value="${x.id}"${x.id === centre ? ' selected' : ''}>${esc(l.title(x))}</option>`).join('')}</optgroup>`).join('');
   const label = (el, text) => { el.setAttribute('aria-label', text); el.title = text; };
   label($('#centre'), l.pick); label($('#scheme'), l.dark); label($('#panel'), l.details);
   $('#view [data-view=graph]').textContent = l.graph;
   $('#view [data-view=list]').textContent = l.list;
-  $('#list').innerHTML = table(`${esc(l.title(c))}`, [l.owner, l.share, '%', l.also], shares.filter(([o, p]) => p === centre || o === centre).map(([o, p, s]) => [
-    esc(nameOf(o)), s, percent(s), shares.filter((x) => x[0] === o && x[1] !== centre).map((x) => `${esc(nameOf(x[1]))} (${x[2]})`).join(', ')]));
-  paintLegend();
+  $('#list').innerHTML = lists(c, l);
+}
+
+/** What the graph shows around the one in the middle, in rows: shares, charges, and possible heirs if they are asked for. */
+function lists(c, l) {
+  const parcel = !!c.number, name = (id) => esc(nameOf(id)), rest = (list, i) => list.map((x) => `${name(x[i])} (${x[2]})`).join(', ');
+  const leads = showHeirs ? heirs.filter((h) => [h.id, h.of].includes(centre) || shares.some(([o, p]) => o === h.of && p === centre)) : [];
+  return [
+    [l.title(c), parcel ? [l.owner, l.share, '%', l.also] : [l.parcel, l.share, '%', l.coowners], shares.filter((x) => x[parcel ? 1 : 0] === centre).map(([o, p, s]) => (parcel
+      ? [name(o), s, percent(s), rest(shares.filter((x) => x[0] === o && x[1] !== p), 1)] : [name(p), s, percent(s), rest(shares.filter((x) => x[1] === p && x[0] !== o), 0)]))],
+    [parcel ? l.burdens : l.title(c), [parcel ? l.bank : l.parcel, l.charge], charges.filter((x) => x[parcel ? 1 : 0] === centre).map(([b, p, sum]) => [name(parcel ? b : p), euros(sum)])],
+    [l.leads, [l.person, l.owner, l.note], leads.map((h) => [name(h.id), name(h.of), l.lead])],
+  ].filter(([, , rows]) => rows.length).map(([head, cols, rows]) => table(esc(head), cols, rows)).join('');
 }
 
 function paintLegend() {
@@ -112,9 +123,10 @@ function go(id) {
 }
 
 function start() {
-  details = detailsPanel($('#panel'), { closeLabel: t().close, onClose: () => graph.selectNode(null) });
+  details = detailsPanel($('#panel'), { graph: () => graph, closeLabel: t().close, onClose: () => graph.selectNode(null) });
   build();
   describePage();
+  paintLegend();
 }
 
 $('#panel').addEventListener('click', (e) => {
@@ -127,7 +139,9 @@ $('#legend').onchange = (e) => {
   graph.setLayout('ownership', { showHeirs });
   const gone = !showHeirs && heirs.some((h) => h.id === about);
   if (gone) details.hide();                             // the panel must not go on showing them either
+  if (showHeirs) graph.reveal(heirs.map((h) => h.id));
   showDetails(gone ? centre : about);
+  describePage();
 };
 tabs($('#view'), view, (v) => { view = v; $('#list').hidden = v !== 'list'; });
 tabs($('#lang'), lang, (v) => { lang = v; start(); });

@@ -19,7 +19,7 @@ const SANS = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
 /** Neighbouring sectors get clearly different hues in this order: F2 F3 F4 F7 F5 F6 F8. F9 is context grey. */
 const FAMILIES = {
-  light: { F1: '#0a6265', F2: '#1f63d6', F3: '#b8500a', F4: '#7446d6', F5: '#a83fb5', F6: '#a87700', F7: '#00805f', F8: '#d3286f', F9: '#8a857d' },
+  light: { F1: '#0a6265', F2: '#1f63d6', F3: '#b8500a', F4: '#7446d6', F5: '#a83fb5', F6: '#946800', F7: '#00805f', F8: '#d3286f', F9: '#8a857d' },
   dark:  { F1: '#4fc0b8', F2: '#4d90ee', F3: '#e0702a', F4: '#9a80ee', F5: '#c06fd0', F6: '#c08d12', F7: '#1fa88a', F8: '#e05590', F9: '#7d8783' },
 };
 
