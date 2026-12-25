@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="hr" data-look="estate">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Parcel and owners · mondograph</title>
+<link rel="icon" href="data:,">
+<script src="../shared/scheme.js"></script>
+<link rel="stylesheet" href="../shared/demo.css">
+</head>
+<body>
+<div class="top">
+  <header class="by-picker">
+    <h1><span id="who"></span> <small id="sub"></small></h1>
+    <select id="centre"></select>
+    <div class="tabs" id="lang" role="group" aria-label="Jezik / Language">
+      <button type="button" data-view="hr" lang="hr" title="Hrvatski">HR</button><button type="button" data-view="en" lang="en" title="English">EN</button>
+    </div>
+    <div class="group">
+      <div class="tabs" id="view" role="group">
+        <button type="button" data-view="graph"></button><button type="button" data-view="list"></button>
+      </div>
+      <button type="button" class="icon" id="scheme"></button>
+    </div>
+  </header>
+  <div class="legend" id="legend"></div>
+</div>
+<main>
+  <div id="graph"></div>
+  <div id="list" tabindex="0" hidden></div>
+  <aside class="panel" id="panel"></aside>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>

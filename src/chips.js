@@ -3,8 +3,10 @@
 //
 // Chip schema: { id, label, assertionId?, status? ('open'|'disputed'|'suppressed') }
 
-export const CHIP_H = 15;
-export const CHIP_FONT_PX = 9;
+import { roundRectPath } from './shapes.js';
+
+export const CHIP_H = 20;
+export const CHIP_FONT_PX = 11;
 
 /**
  * Lay out a node's chips in centred rows under the node.
@@ -13,7 +15,7 @@ export const CHIP_FONT_PX = 9;
  *
  * @param {object[]} chips
  * @param {number} x @param {number} y  node centre (world px)
- * @param {number} r  node visual radius
+ * @param {number} r  distance from the centre to the node's lower edge
  * @param {{max?:number, measure:(text:string)=>number, showSuppressed?:boolean,
  *   rowWidth?:number, gap?:number, padX?:number}} opts
  * @returns {Array<{chip:object, x:number, y:number, w:number, h:number}>}  x,y = top-left
@@ -21,8 +23,8 @@ export const CHIP_FONT_PX = 9;
 export function layoutChips(chips, x, y, r, opts) {
   if (!chips || !chips.length) return [];
   const max = opts.max ?? 4;
-  const gap = opts.gap ?? 3;
-  const padX = opts.padX ?? 5;
+  const gap = opts.gap ?? 4;
+  const padX = opts.padX ?? 7;
   const h = CHIP_H;
   const shown = chips.filter(c => c && (opts.showSuppressed || (c.status !== 'suppressed' && c.status !== 'excluded')));
   if (!shown.length) return [];
@@ -33,7 +35,7 @@ export function layoutChips(chips, x, y, r, opts) {
     list = [...keep, { id: '+more', label: `+${rest.length}`, overflow: true, count: rest.length, hidden: rest }];
   }
   const items = list.map(c => ({ chip: c, w: Math.ceil(opts.measure(String(c.label ?? '')) + padX * 2), h }));
-  const rowWidth = opts.rowWidth ?? Math.max(2 * r + 48, 120);
+  const rowWidth = opts.rowWidth ?? Math.max(2 * r + 70, 170);
   const rows = [];
   let cur = [], curW = 0;
   for (const it of items) {
@@ -44,7 +46,7 @@ export function layoutChips(chips, x, y, r, opts) {
   }
   if (cur.length) rows.push({ items: cur, w: curW });
   const out = [];
-  let top = y + r + 5;
+  let top = y + r + 6;
   for (const row of rows) {
     let left = x - row.w / 2;
     for (const it of row.items) {
@@ -80,7 +82,7 @@ export function drawChip(ctx, box, theme, state = {}) {
   ctx.save();
   ctx.setLineDash(chip.overflow ? [2, 2] : []);
   ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(x, y, w, h, h / 2); else ctx.rect(x, y, w, h);
+  roundRectPath(ctx, x, y, w, h, h / 2);
   ctx.fillStyle = active ? (theme.accent ?? theme.centerGlow) : (theme.chipFill ?? theme.nodeFill ?? '#fff');
   ctx.fill();
   ctx.lineWidth = active ? 1.4 : 0.9;
@@ -112,7 +114,7 @@ export function drawChipBatch(ctx, boxes, theme) {
     if (!l) buckets.set(a, l = []);
     l.push(b);
   }
-  const rr = (b) => { if (ctx.roundRect) ctx.roundRect(b.x, b.y, b.w, b.h, b.h / 2); else ctx.rect(b.x, b.y, b.w, b.h); };
+  const rr = (b) => roundRectPath(ctx, b.x, b.y, b.w, b.h, b.h / 2);
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';

@@ -1,46 +1,42 @@
-import { tickSprings } from './spring.js';
-import { drawEdges, computeEdgeGeometry, resolveEdgeStyle } from './edges.js';
-import { drawNode, drawDiscBatch, isBatchableDisc, labelFontSize, insideLabelOffset } from './renderers/text.js';
-import { drawFlagNode }  from './renderers/flag.js';
+import { tickSprings, settleSprings } from './spring.js';
+import { drawEdges, computeEdgeGeometry, pairEdges, resolveEdgeStyle } from './edges.js';
+import { nodeLook } from './looks.js';
+import { drawLooks } from './renderers/text.js';
+import { drawFlagNode, drawBadges, hasBadges } from './renderers/flag.js';
 import { drawImageNode } from './renderers/image.js';
+import { paintOps } from './ops.js';
+import { outlinePath } from './shapes.js';
+import { routeGeometry, tracePath, pathD } from './routes.js';
 import { layoutChips, drawChip, drawChipBatch, CHIP_FONT_PX } from './chips.js';
-import { hullPolygon, traceSmooth, smoothPathD, hullTop } from './hulls.js';
-import { hashString, seededRandom } from './hash.js';
-import { langColor } from './theme.js';
+import { hullPolygon, outlineCircles, traceSmooth, smoothPathD, hullLabelSpot } from './hulls.js';
+import { mixView } from './view.js';
+import { onAsset } from './assets.js';
 
-/** Visual radius used for edge clipping (not hit-testing). Scales with popularity. */
-export function visualRadius(node, isCenter) {
-  let base;
-  const type = node ? node.type : 'text';
-  if (isCenter)                    base = 38;
-  else if (type === 'attestation') base = 8;
-  else if (type === 'concept')     base = 18;
-  else if (type === 'referent')    base = 20;
-  else if (type === 'element')     base = 12;
-  else if (type === 'stub')        base = 16;
-  else                             base = 22;
-
-  const popularity = node && node.popularity != null ? node.popularity : 0.5;
-  return base * (0.7 + 0.6 * popularity);
-}
-
-/** Node types whose main label is drawn by the disc renderer (and so placed by the label pass). */
-const NON_DISC_TYPES = new Set(['surname', 'concept', 'referent', 'element', 'attestation', 'flag', 'image', 'stub']);
-export function hasDiscLabel(node) { return !NON_DISC_TYPES.has(node.type); }
+export { visualRadius } from './looks.js';
 
 export const DEFAULT_PERF = {
   maxDpr:          2,     // cap device pixel ratio (fill cost grows with dpr²)
-  shadowMaxNodes:  80,    // above this many nodes, node drop shadows are skipped
   labelMinScale:   0.5,   // below this zoom, only the centre keeps its label
-  chipMinScale:    0.7,   // below this zoom, chips are not drawn
-  hullQuantum:     4,     // hull outlines are recomputed only when members move this far (px)
-  idleRedrawMs:    250,   // when nothing moves, redraw at most this often (late image loads)
+  cardMinScale:    0.6,   // below this zoom, cards show just the name, in large letters
+  chipMinScale:    0.6,   // below this zoom, chips are not drawn
+  widenMaxNodes:   400,   // up to this many nodes, a disc grows into a pill to fit its name
+  hullQuantum:     4,     // while names move, hull outlines are recomputed only when members get this far (px)
   floatMaxNodes:   80,    // the theme's resting float is switched off above this many nodes
+  floatMs:         4000,  // and it fades out after this long; then nothing is redrawn until something happens
   layerCache:      true,  // when nothing moves, the scene is drawn once to an offscreen layer and blitted
   layerMaxPixels:  3,     // layer budget, in multiples of the on-screen canvas area
+  layerMinMs:      2,     // scenes that draw faster than this are not worth a layer
   motionLOD:       true,  // while a large scene animates: no chips, sub-labels or edge marks, dashes drawn solid
   lodMinNodes:     150,
 };
+
+const FRAME = 1000 / 60;
+const LAYER_SIDE = 8192, LAYER_AREA = 4096 * 4096;    // the largest canvas that is safe everywhere (iPhones and iPads: 16.8 million pixels)
+const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
+const BESIDE = 20;      // room beside a node for its shadow, rings and flags
+/** How far a node's picture reaches to either side of its centre, with a name below or beside it. */
+const sideOf = (look, lp) => BESIDE + Math.max(look.hw, look.foot ? look.foot.w / 2 : 0, lp?.box && !lp.inside ? Math.abs(lp.dx) + (lp.box.x1 - lp.box.x0) / 2 : 0);
+const hits = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 
 export class Renderer {
   /**
@@ -52,12 +48,12 @@ export class Renderer {
     this.theme    = theme;
     this.perf     = { ...DEFAULT_PERF, ...perf };
     this.canvas   = document.createElement('canvas');
-    this.canvas.style.cssText = 'width:100%;height:100%;display:block;touch-action:none;';
+    this.canvas.style.cssText = 'width:100%;height:100%;display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;';
     container.appendChild(this.canvas);
 
     this.ctx      = this.canvas.getContext('2d');
-    this._dpr     = Math.min(this.perf.maxDpr, (typeof window !== 'undefined' && window.devicePixelRatio) || 1);
     this._rafId   = null;
+    this._running = false;
 
     // Viewport transform (pan / zoom)
     this._panX  = 0;
@@ -69,15 +65,24 @@ export class Renderer {
     this.nodes       = [];
     this.edges       = [];
     this.groups      = [];
+    this.links       = [];      // lines that are not data: [{id, from, to, route, implied?, stem?}]
+    this.captions    = [];      // sector names: [{family, t, x, y, hw, hh}]
+    this.cards       = null;    // Map id → card size and kind, from the layout
+    this.routes      = null;    // Map edge id → route, from the layout
+    this.families    = null;    // Map id → sector
+    this.quiet       = null;    // Set of edge ids drawn only while one of their ends is in hand (then call invalidate())
+    this.guide       = null;    // ellipse of the rings layout: {rx, ry}
     this.centerId    = null;
-    this.loading     = false;
+    this._loading    = false;
     this.hoveredId   = null;
     this.focusedId   = null;
+    this.selectedId  = null;
     this.hoveredEdgeId  = null;
     this.selectedEdgeId = null;
     this.focusedEdgeId  = null;
     this.hoveredChip    = null;   // {nodeId, chipId}
     this.focusedChip    = null;
+    this.trail          = null;   // {nodes:Set, edges:Set}: the highlighted way to the centre
     this.highlightSet   = null;   // Set of node ids (null = none)
     this.nodeAlpha      = null;   // (id) => multiplier
     this.edgeAlpha      = null;   // (edge) => multiplier
@@ -87,56 +92,126 @@ export class Renderer {
     this.chipsFor       = 'all';  // 'all' | 'focus' | 'none'
     this.chipMax        = 4;
     this.showRings      = true;
+    this.widen          = true;
+    this.percent        = undefined;
     this.reducedMotion  = false;
     this.onFrame        = null;   // ({drawMs, nodes, edges}) => void
 
-    // Per-frame products, read by hit-testing
+    // Products of the current positions, read by hit-testing
     this.nodeState  = new Map();
     this.edgeGeom   = new Map();
+    this.linkGeom   = new Map();
     this.chipBoxes  = [];
 
     this._styles     = null;
+    this._pairs      = null;    // pairEdges() of the scene
+    this._looks      = new Map();
     this._chipCache  = new Map();
     this._hullCache  = new Map();
     this._measureCache = new Map();
+    this._measure    = (t, f) => this.measure(t, f);
     this._dirty      = true;
-    this._lastDraw   = 0;
     this._sceneVersion = 0;
+    this.looksVersion = 0;
     this._motionSeq  = 0;
+    this._slowFrames = 0;       // in a row, while nodes move
+    this._thin       = false;   // lines as hairlines while nodes move: the device cannot keep up
+    this._geomKey    = null;
     this._layer      = null;
+    this._spare      = null;    // the canvas the layer slides into
+    this._tidy       = false;   // the view stands still: centre the layer on it again
+    this._drawCost   = 0;       // ms of the last full draw
     this._lastScaleChange = -1e9;
     this._lastScale  = 1;
+    this._floatUntil = 0;
+    this._stirred    = false;
+    this._viewAnim   = null;
     this.interacting = false;   // set while the user drags / pinches / wheels
-    this._rand       = seededRandom(hashString('mondograph-idle'));
 
     this.W = 0; this.H = 0;
     this.onResize = null;
+    this._watchDpr();
     this._resize();
 
     this._ro = new ResizeObserver(() => this._resize());
     this._ro.observe(container);
+    this._offAsset = onAsset(() => this.invalidate());
   }
 
+  // ── Waking and sleeping ──────────────────────────────────────────────────
+
   /** The scene changed (data, styles, labels, filter, theme): redraw and drop the cached layer. */
-  invalidate() { this._dirty = true; this._sceneVersion++; }
+  invalidate() { this._sceneVersion++; this._dirty = true; this.wake(); }
 
-  /** Only overlays changed (hover, focus, selection): the cached layer stays valid. */
-  invalidateOverlay() { this._dirty = true; }
+  /** Only overlays or the view changed (hover, focus, selection, pan): the cached layer stays valid. */
+  invalidateOverlay() { this._dirty = true; this.wake(); }
 
-  /** Edge styles depend on theme, showSuppressed and backEdges: recompute lazily. */
-  invalidateStyles() { this._styles = null; this._chipCache.clear(); this.invalidate(); }
+  /** Looks and edge styles depend on theme, centre, showSuppressed and backEdges: recompute lazily. */
+  invalidateStyles() { this._looks.clear(); this.invalidateScene(); }
+
+  /** Another scene under the same theme: nodes whose circumstances are as before keep their look. */
+  invalidateScene() { this._styles = this._pairs = null; this._chipCache.clear(); this.looksVersion++; this.invalidate(); }
+
+  /** A node's record was changed in place. */
+  forgetLook(id) { this._looks.delete(id); }
+
+  /** Nodes got new targets: let the resting float run again for a while. */
+  stir() { this._stirred = true; this.invalidate(); }
+
+  get loading() { return this._loading; }
+  set loading(on) { this._loading = !!on; this.invalidateOverlay(); }
+
+  start() { this._running = true; this.wake(); }
+
+  /** Ask for a frame. At rest no frame is scheduled, so an idle graph costs nothing. */
+  wake() {
+    if (!this._running || this._rafId != null) return;
+    this._rafId = requestAnimationFrame((now) => {
+      this._rafId = null;
+      this.frame(now);
+      if (this._busy || this._dirty) this.wake(); else this._lastFrame = null;
+    });
+  }
+
+  stop() {
+    this._running = false;
+    if (this._rafId != null) cancelAnimationFrame(this._rafId);
+    this._rafId = null;
+    clearTimeout(this._crispTimer);
+  }
+
+  /** Are the texts still as wide as they were measured? Not all of them once a web font has arrived. */
+  widthsHold() {
+    for (const [font, of] of this._measureCache) {
+      this.ctx.font = font;
+      for (const [text, w] of of) if (Math.abs(this.ctx.measureText(text).width - w) > 0.01) return false;
+    }
+    return true;
+  }
 
   /** Cached text width for a CSS font string. */
   measure(text, font) {
-    const key = font + '\u0000' + text;
-    let w = this._measureCache.get(key);
+    let of = this._measureCache.get(font);
+    if (!of || of.size > 5000) this._measureCache.set(font, of = new Map());
+    let w = of.get(text);
     if (w == null) {
       this.ctx.font = font;
-      w = this.ctx.measureText(text).width;
-      if (this._measureCache.size > 20000) this._measureCache.clear();
-      this._measureCache.set(key, w);
+      of.set(text, w = this.ctx.measureText(text).width);
     }
     return w;
+  }
+
+  /** Follow the device pixel ratio (another monitor, browser zoom). */
+  _watchDpr() {
+    const w = typeof window !== 'undefined' ? window : null;
+    const raw = w?.devicePixelRatio || 1;
+    this._dpr = Math.min(this.perf.maxDpr, raw);
+    this._dprQuery?.removeEventListener?.('change', this._onDpr);
+    this._onDpr = () => { this._watchDpr(); this._resize(); this.invalidate(); };
+    try {
+      this._dprQuery = w?.matchMedia?.(`(resolution: ${raw}dppx)`);
+      this._dprQuery?.addEventListener?.('change', this._onDpr);
+    } catch { /* old browsers */ }
   }
 
   _resize() {
@@ -146,64 +221,104 @@ export class Renderer {
     if (W === this.W && H === this.H && this.canvas.width === Math.round(W * dpr)) return;
     this.canvas.width  = Math.round(W * dpr);
     this.canvas.height = Math.round(H * dpr);
+    const was = { W: this.W, H: this.H };
     this.W = W; this.H = H;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this._dirty = true;
-    if (this.onResize) this.onResize(this.W, this.H);
+    this.invalidate();
+    if (this.onResize && (was.W !== W || was.H !== H)) this.onResize(W, H, was);
+    // Setting the size clears the canvas; draw now so a resize never flashes empty.
+    if (this._running && was.W) this.frame();
   }
 
   get containerSize() { return { W: this.W, H: this.H }; }
 
-  start() {
-    if (this._rafId != null) return;
-    const loop = (now) => {
-      this._rafId = requestAnimationFrame(loop);
-      this.frame(now);
-    };
-    this._rafId = requestAnimationFrame(loop);
+  // ── View ─────────────────────────────────────────────────────────────────
+
+  get view() { return { panX: this._panX, panY: this._panY, scale: this._scale }; }
+
+  setView(v) {
+    this._panX = v.panX; this._panY = v.panY; this._scale = v.scale;
+    this.invalidateOverlay();
   }
 
+  /** Move to a view over `ms` (at once under reduced motion). */
+  animateView(to, ms = 320) {
+    const from = this.view;
+    const far = Math.abs(to.panX - from.panX) + Math.abs(to.panY - from.panY) > 0.5 || Math.abs(to.scale / from.scale - 1) > 0.001;
+    this._viewAnim = null;
+    if (!far || this.reducedMotion || !ms || !this._running) { this.setView(to); return; }
+    this._viewAnim = { from, to, ms, t0: null };
+    this.invalidateOverlay();
+  }
+
+  /** Where the view is heading (or is). */
+  get viewTarget() { return this._viewAnim ? this._viewAnim.to : this.view; }
+
+  _stepView(now) {
+    const a = this._viewAnim;
+    if (!a) return;
+    a.t0 ??= now;
+    const t = Math.min(1, Math.max(0, (now - a.t0) / a.ms));
+    const v = t === 1 ? a.to : mixView(a.from, a.to, 1 - (1 - t) ** 3);
+    this._panX = v.panX; this._panY = v.panY; this._scale = v.scale;
+    if (t === 1) this._viewAnim = null;
+    this._dirty = true;
+  }
+
+  // ── Frame ────────────────────────────────────────────────────────────────
+
   /** One animation step + draw when needed. Exposed for tests/benchmarks. */
-  frame(now = (typeof performance !== 'undefined' ? performance.now() : Date.now())) {
-    let moving = false;
-    // While the user pans or zooms, a scene that has only its resting float
-    // left is frozen in place so the cached layer can be blitted.
-    const frozen = this.interacting && this._settled();
-    const floating = frozen ? false : this._applyMotion();
-    if (frozen) {
-      for (const s of this.springNodes.values()) { s.vx = 0; s.vy = 0; }
-    } else if (this.reducedMotion) {
+  frame(now = clock()) {
+    // After a rest the first frame counts as one step, whatever the clock says.
+    // A slow device catches up in time rather than showing the same motion for longer.
+    const gap = this._lastFrame == null ? FRAME : now - this._lastFrame, steps = Math.max(0, Math.min(15, gap / FRAME));
+    this._lastFrame = now;
+    let moving = false, floating = false;
+    if (this.reducedMotion) {
       for (const s of this.springNodes.values()) {
         if (s.x !== s.targetX || s.y !== s.targetY || s.opacity !== s.targetOpacity) {
           s.x = s.targetX; s.y = s.targetY; s.opacity = s.targetOpacity; s.vx = s.vy = s.vOpacity = 0;
           moving = true;
         }
       }
+    } else if (this.interacting && this._settled()) {
+      // While the user pans or zooms, a scene that has only its resting float
+      // left is held still so the cached layer can be blitted.
+      for (const s of this.springNodes.values()) { s.vx = 0; s.vy = 0; }
     } else {
-      tickSprings(this.springNodes, this.theme.spring, this.theme.opacitySpring);
-      for (const s of this.springNodes.values()) {
-        if (Math.abs(s.vx) > 0.01 || Math.abs(s.vy) > 0.01 || Math.abs(s.opacity - s.targetOpacity) > 0.004) { moving = true; break; }
-      }
+      floating = this._float(now, steps);
+      tickSprings(this.springNodes, this.theme.spring, this.theme.opacitySpring, steps);
+      moving = floating || settleSprings(this.springNodes);
     }
-    // Prune fully-faded departed nodes to prevent unbounded Map growth
+    // Drop nodes that have faded out
     for (const [id, s] of this.springNodes) {
       if (s.opacity < 0.01 && s.targetOpacity === 0) this.springNodes.delete(id);
     }
-    if (moving || floating) this._motionSeq++;
-    this._movingNow = moving || floating;
+    if (moving) this._motionSeq++;
+    else if (this._movingNow) this._dirty = true;       // come to rest: once more, in full detail
+    if (this._movingNow) this._keepPace(gap, moving);
+    this._movingNow = moving;
+    this._stepView(now);
     if (this._scale !== this._lastScale) { this._lastScale = this._scale; this._lastScaleChange = now; }
     this._now = now;
-    const idle = !(moving || floating || this._dirty || this.loading || this._animatedEdges);
-    if (idle && now - this._lastDraw < this.perf.idleRedrawMs) return false;
+    this._busy = moving || !!this._viewAnim || this._loading || !!this._animatedEdges;
+    if (!this._busy && !this._dirty) return false;
     this._dirty = false;
-    this._lastDraw = now;
-    const t0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const t0 = clock();
     this._draw(this.ctx, this.W, this.H, { overlays: true });
-    if (this.onFrame) {
-      const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      this.onFrame({ drawMs: t1 - t0, nodes: this.nodes.length, edges: this.edges.length });
-    }
+    if (this.onFrame) this.onFrame({ drawMs: clock() - t0, nodes: this.nodes.length, edges: this.edges.length });
     return true;
+  }
+
+  /**
+   * Lines make up most of a large picture. A device that falls behind while they
+   * move (two slow frames in a row) gets them one device pixel wide, which
+   * browsers paint two to four times as fast, until it keeps up at the end of a movement.
+   */
+  _keepPace(gap, moving) {
+    this._slowFrames = gap > 40 ? this._slowFrames + 1 : 0;
+    if (moving && this._slowFrames > 1) this._thin = true;
+    else if (!moving && !this._slowFrames) this._thin = false;
   }
 
   /** True when every node is near its target (the resting float stays within this) and faded in/out. */
@@ -214,19 +329,56 @@ export class Renderer {
     return true;
   }
 
-  stop() {
-    if (this._rafId != null) cancelAnimationFrame(this._rafId);
-    this._rafId = null;
+  /**
+   * Resting motion: a slow deterministic drift per node that fades out after
+   * a few seconds. Off under reduced motion, in card layouts and in large scenes.
+   * @returns {boolean} whether anything was nudged
+   */
+  _float(now, steps) {
+    if (this._stirred) { this._stirred = false; this._floatUntil = now + this.perf.floatMs; this._floatT0 ??= now; }
+    const left = this._floatUntil - now;
+    const fl = this.theme.float ?? (this.theme.spring.idleNoise ? { amp: this.theme.spring.idleNoise * 0.9, speed: 0.02 } : null);
+    if (left <= 0 || !fl?.amp || this.cards || this.springNodes.size < 2 || this.nodes.length > this.perf.floatMaxNodes) return false;
+    const amp = fl.amp * Math.min(1, left / 1200) * steps, t = ((now - this._floatT0) / FRAME) * fl.speed;
+    let i = 0;
+    for (const [id, s] of this.springNodes) {
+      const phase = id.length * 1.7 + i++ * 0.9;
+      if (id === this.centerId || s.targetOpacity === 0) continue;
+      s.vx += Math.cos(t + phase) * amp;
+      s.vy += Math.sin(t * 1.3 + phase) * amp;
+    }
+    return true;
+  }
+
+  // ── Looks, styles and geometry ───────────────────────────────────────────
+
+  /** Outline and text of a node; see looks.js. */
+  lookOf(n) {
+    let had = this._looks.get(n.id);
+    if (had?.version === this.looksVersion) return had.look;
+    const card = this.cards?.get(n.id), isCenter = n.id === this.centerId, widen = this.widen, family = this.families?.get(n.id);
+    if (!had || had.n !== n || had.card !== card || had.isCenter !== isCenter || had.widen !== widen || had.family !== family) {
+      const look = nodeLook(n, {
+        theme: this.theme, measure: this._measure, isCenter, widen, family, card, percent: this.percent,
+      });
+      this._looks.set(n.id, had = { n, card, isCenter, widen, family, look });
+    }
+    had.version = this.looksVersion;
+    return had.look;
   }
 
   _styleMap() {
     if (!this._styles) {
-      const st = new Map();
-      const state = { showSuppressed: this.showSuppressed, backEdges: this.backEdges };
+      const st = new Map(), colours = new Map();
+      const state = { showSuppressed: this.showSuppressed, backEdges: this.backEdges, routes: this.routes };
       let animated = false;
       for (const e of this.edges) {
-        const s = resolveEdgeStyle(e, this.theme, state);
-        if (s.animate) animated = true;
+        const s = resolveEdgeStyle(e, this.theme, state), route = this.routes?.get(e.id);
+        if (route && !route.arrow) s.arrow = false;            // the place in the structure says the direction
+        s.quiet = !!this.quiet?.has(e.id);
+        if (!colours.has(s.stroke)) colours.set(s.stroke, colours.size);
+        s.rank = colours.get(s.stroke);
+        if (s.animate && !this.reducedMotion) animated = true;
         st.set(e.id, s);
       }
       this._styles = st;
@@ -235,24 +387,37 @@ export class Renderer {
     return this._styles;
   }
 
-  /** Recompute node state, edge geometry and chip boxes for the current positions. */
+  /** Node state, edge geometry and chip boxes for the current positions (skipped when nothing changed). */
   _updateGeometry() {
+    const chips = this._scale >= this.perf.chipMinScale;
+    const inHand = this.chipsFor === 'focus' ? `${this.hoveredId}|${this.focusedId}|${this.hoveredChip?.nodeId}` : '';
+    const key = `${this._motionSeq}|${this._sceneVersion}|${chips}|${inHand}`;
+    if (key === this._geomKey) return;
+    this._geomKey = key;
     const ns = this.nodeState;
     const live = new Set();
     for (const n of this.nodes) {
       const s = this.springNodes.get(n.id);
       if (!s) continue;
       live.add(n.id);
+      const look = this.lookOf(n);
       let o = ns.get(n.id);
-      if (!o) ns.set(n.id, o = { x: 0, y: 0, opacity: 1, visualRadius: 0 });
+      if (!o) ns.set(n.id, o = { x: 0, y: 0, opacity: 1 });
       o.x = s.x; o.y = s.y;
-      o.opacity = s.opacity * (this.nodeAlpha ? this.nodeAlpha(n.id) : 1);
-      o.visualRadius = visualRadius(n, n.id === this.centerId);
+      o.opacity = Math.max(0, Math.min(1, s.opacity)) * (this.nodeAlpha ? this.nodeAlpha(n.id) : 1);
+      o.hw = look.hw; o.hh = look.hh; o.rr = look.rr;
+      o.visualRadius = look.r ?? Math.max(look.hw, look.hh);
     }
     for (const id of ns.keys()) if (!live.has(id)) ns.delete(id);
     const styles = this._styleMap();
-    this.edgeGeom = computeEdgeGeometry(this.edges, ns, (e) => styles.get(e.id)?.arrow ?? false);
-    this._updateChips();
+    this._pairs ??= pairEdges(this.edges, this.routes);
+    this.edgeGeom = computeEdgeGeometry(this.edges, ns, (e) => styles.get(e.id)?.arrow ?? false, this.routes, this._pairs);
+    this.linkGeom = new Map();
+    for (const l of this.links) {
+      const g = ns.has(l.from) && ns.has(l.to) ? routeGeometry(l.route, ns) : null;
+      if (g) this.linkGeom.set(l.id, g);
+    }
+    this._updateChips(chips);
   }
 
   _chipsVisibleFor(n) {
@@ -266,21 +431,21 @@ export class Renderer {
 
   /** Chip boxes relative to a node, cached per node until styles change. */
   chipOffsets(n) {
-    let c = this._chipCache.get(n.id);
-    if (c && c.chips === n.chips && c.center === (n.id === this.centerId)) return c.boxes;
-    const r = visualRadius(n, n.id === this.centerId);
+    const c = this._chipCache.get(n.id);
+    if (c && c.chips === n.chips) return c.boxes;
+    const look = this.lookOf(n);
     const font = `500 ${CHIP_FONT_PX}px ${this.theme.font}`;
-    const boxes = layoutChips(n.chips, 0, 0, r, {
-      max: this.chipMax, showSuppressed: this.showSuppressed,
+    const boxes = layoutChips(n.chips, 0, 0, look.hh, {
+      max: this.chipMax, showSuppressed: this.showSuppressed, rowWidth: Math.max(2 * look.hw + 50, 170),
       measure: (t) => this.measure(t, font),
     });
-    this._chipCache.set(n.id, { chips: n.chips, center: n.id === this.centerId, boxes });
+    this._chipCache.set(n.id, { chips: n.chips, boxes });
     return boxes;
   }
 
-  _updateChips() {
+  _updateChips(on) {
     const out = [];
-    if (this._scale >= this.perf.chipMinScale) {
+    if (on) {
       for (const n of this.nodes) {
         if (!this._chipsVisibleFor(n)) continue;
         const o = this.nodeState.get(n.id);
@@ -293,35 +458,69 @@ export class Renderer {
     this.chipBoxes = out;
   }
 
+  /** The part of the world that is on screen, grown by `m` screen widths on each side. */
+  viewRect(m = 0) {
+    const s = this._scale, w = this.W / s, h = this.H / s, x = -this._panX / s, y = -this._panY / s;
+    return { x0: x - m * w, y0: y - m * h, x1: x + (1 + m) * w, y1: y + (1 + m) * h };
+  }
+
+  /** Bounds of everything drawn at the current positions. */
+  _sceneBounds() {
+    const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    const add = (x0, y0, x1, y1) => { b.x0 = Math.min(b.x0, x0); b.y0 = Math.min(b.y0, y0); b.x1 = Math.max(b.x1, x1); b.y1 = Math.max(b.y1, y1); };
+    for (const n of this.nodes) {
+      const o = this.nodeState.get(n.id);
+      if (!o || o.opacity < 0.01) continue;
+      const side = sideOf(this.lookOf(n));
+      add(o.x - side, o.y - o.hh - 26, o.x + side, o.y + o.hh + 26);
+    }
+    for (const c of this.chipBoxes) add(c.x - 4, c.y - 4, c.x + c.w + 4, c.y + c.h + 4);
+    for (const c of this.captions) add(c.x - c.hw - 4, c.y - 12, c.x + c.hw + 4, c.y + 12);
+    for (const p of this.labelPlacement.values()) if (p.box && !p.inside) add(p.box.x0, p.box.y0, p.box.x1, p.box.y1);
+    for (const [id, g] of [...this.edgeGeom, ...this.linkGeom]) {         // a line may lead round outside the cards
+      if (this.quiet?.has(id) && !this.inHand(g.edge)) continue;
+      for (const [x, y] of g.pts ?? [[g.x1, g.y1], [g.x2, g.y2]]) add(x - 8, y - 8, x + 8, y + 8);
+    }
+    if (this.groups?.length) add(b.x0 - 30, b.y0 - 34, b.x1 + 30, b.y1 + 30);
+    if (this.guide) add(this.W / 2 - this.guide.rx * 0.5 - 2, this.H / 2 - this.guide.ry * 0.5 - 2, this.W / 2 + this.guide.rx * 0.5 + 2, this.H / 2 + this.guide.ry * 0.5 + 2);
+    const cp = this.theme.centerAura ? this.springNodes.get(this.centerId) : null;
+    if (cp && !this.cards) add(cp.x - 110, cp.y - 110, cp.x + 110, cp.y + 110);
+    return b;
+  }
+
+  // ── Drawing ──────────────────────────────────────────────────────────────
+
   /**
    * Draw one frame into `ctx` (logical W×H; the caller sets the device transform).
-   * @param {{overlays?:boolean}} opts  overlays = spinner + reset button
+   * @param {{overlays?:boolean}} opts  overlays = the loading spinner
    */
   _draw(ctx, W, H, opts = {}) {
-    const theme = this.theme;
     this._updateGeometry();
-    theme._noShadow = this.nodes.length > this.perf.shadowMaxNodes;
-
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = theme.background;
+    ctx.fillStyle = this.theme.background;
     ctx.fillRect(0, 0, W, H);
 
-    const layer = opts.overlays && this._cacheable() ? this._ensureLayer(W, H) : null;
+    const cached = opts.overlays && this._cacheable(), layer = cached ? this._ensureLayer(W, H) : null;
     if (layer) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const dpr = this._dpr;
-      ctx.drawImage(layer.canvas, Math.round((this._panX + layer.x0 * this._scale) * dpr),
-        Math.round((this._panY + layer.y0 * this._scale) * dpr));
+      const dpr = this._dpr, k = this._scale / layer.scale;
+      const x = (this._panX + layer.x0 * this._scale) * dpr, y = (this._panY + layer.y0 * this._scale) * dpr;
+      if (k === 1) ctx.drawImage(layer.canvas, Math.round(x), Math.round(y));
+      else ctx.drawImage(layer.canvas, x, y, layer.canvas.width * k, layer.canvas.height * k);
       ctx.restore();
       this.layerHits = (this.layerHits ?? 0) + 1;
     } else {
-      const lod = this.perf.motionLOD && this._movingNow && this.nodes.length > this.perf.lodMinNodes;
+      const t0 = clock();
       ctx.save();
       ctx.translate(this._panX, this._panY);
       ctx.scale(this._scale, this._scale);
-      this._drawBase(ctx, W, H, lod);
+      this._drawBase(ctx, this.viewRect(), this.perf.motionLOD && this._movingNow && this.nodes.length > this.perf.lodMinNodes);
       ctx.restore();
+      if (opts.overlays) {
+        this._drawCost = clock() - t0;
+        if (!cached && this._cacheable()) this._layerSoon();         // so that it is there when the reader takes hold of the graph
+      }
     }
 
     ctx.save();
@@ -329,32 +528,52 @@ export class Renderer {
     ctx.scale(this._scale, this._scale);
     this._drawOverlay(ctx);
     ctx.restore();
-
-    if (opts.overlays) {
-      if (this.loading) this._drawSpinner(ctx, W / 2, H / 2);
-      this._drawResetBtn(ctx, W, H);
-    }
+    if (opts.overlays && this._loading) this._drawSpinner(ctx, W / 2, H / 2);
   }
 
-  /** Everything that does not depend on hover / focus / selection (world coordinates). */
-  _drawBase(ctx, W, H, lod = false) {
-    if (this.showRings) this._drawRings(ctx, W, H);
-    else this._drawAura(ctx, Math.min(W, H));
+  /** Everything that does not depend on hover / focus / selection, inside the world rectangle `clip`. */
+  _drawBase(ctx, clip, lod = false) {
+    if (this.showRings) this._drawRings(ctx);
+    this._drawAura(ctx);
     this._drawHulls(ctx);
-    drawEdges(ctx, this.edges, this.nodeState, this.theme, {
-      geometry: this.edgeGeom, styles: this._styleMap(), edgeAlpha: this.edgeAlpha, lod,
+    this._drawLinks(ctx);
+    const seen = (g) => {
+      if (g.pts) {
+        const p = g.pts;
+        let x0 = p[0][0], x1 = x0, y0 = p[0][1], y1 = y0;
+        for (const [x, y] of p) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+        return x0 - 8 < clip.x1 && x1 + 8 > clip.x0 && y0 - 8 < clip.y1 && y1 + 8 > clip.y0;
+      }
+      return Math.min(g.x1, g.x2) - 8 < clip.x1 && Math.max(g.x1, g.x2) + 8 > clip.x0 && Math.min(g.y1, g.y2) - 8 < clip.y1 && Math.max(g.y1, g.y2) + 8 > clip.y0;
+    };
+    const styles = this._styleMap();
+    drawEdges(ctx, this.edges.filter(e => { const g = this.edgeGeom.get(e.id); return g && !g.twin && (!styles.get(e.id).quiet || this.inHand(e)) && seen(g); }), this.nodeState, this.theme, {
+      geometry: this.edgeGeom, styles, edgeAlpha: this.edgeAlpha, lod, thin: lod && this._thin ? 0.99 / (this._scale * this._dpr) : 0,
     });
-    this._drawNodes(ctx, lod);
-    if (!lod) this._drawChips(ctx);
+    this._drawNodes(ctx, clip, lod);
+    this._drawCaptions(ctx);
+    if (!lod && this.chipBoxes.length) drawChipBatch(ctx, this.chipBoxes, this.theme);
   }
 
-  /** Hovered / selected / focused edges and chips, highlight, hover and focus rings. */
+  /** Whether a quiet edge shows: it, or a node at one of its ends, is hovered, focused or selected. */
+  inHand(e) {
+    const on = (id) => id != null && (id === this.hoveredId || id === this.focusedId || id === this.selectedId);
+    return on(e.from) || on(e.to) || [this.hoveredEdgeId, this.selectedEdgeId, this.focusedEdgeId].includes(e.id);
+  }
+
+  /** The quiet edges that show at the moment. */
+  _quietShown() {
+    if (!this.quiet?.size || (this.hoveredId ?? this.focusedId ?? this.selectedId ?? this.hoveredEdgeId ?? this.selectedEdgeId ?? this.focusedEdgeId) == null) return '';
+    return this.edges.filter(e => this.quiet.has(e.id) && this.inHand(e)).map(e => e.id).join();
+  }
+
+  /** Hovered / selected / focused edges and chips, the way to the centre, highlight, hover and focus rings. */
   _drawOverlay(ctx) {
+    this._drawTrail(ctx);
     const ids = [this.hoveredEdgeId, this.selectedEdgeId, this.focusedEdgeId].filter(Boolean);
     if (ids.length) {
       const set = new Set(ids);
-      const list = this.edges.filter(e => set.has(e.id));
-      drawEdges(ctx, list, this.nodeState, this.theme, {
+      drawEdges(ctx, this.edges.filter(e => set.has(e.id)), this.nodeState, this.theme, {
         geometry: this.edgeGeom, styles: this._styleMap(), edgeAlpha: this.edgeAlpha,
         hoveredEdgeId: this.hoveredEdgeId, selectedEdgeId: this.selectedEdgeId, focusedEdgeId: this.focusedEdgeId,
       });
@@ -371,99 +590,144 @@ export class Renderer {
         ctx.restore();
       }
     }
-    this._drawHighlights(ctx);
-    this._drawHoverRing(ctx);
-    this._drawFocusRing(ctx);
+    const { theme } = this, accent = theme.accent ?? theme.centerGlow;
+    const both = (id) => [id, ...(this.repeats?.get(id) ?? [])];                 // a parcel listed twice is marked twice
+    if (this.highlightSet) for (const id of this.highlightSet) this._ring(ctx, id, 3.5, accent, 0.9, 2.2);
+    if (this.selectedId) for (const id of both(this.selectedId)) this._ring(ctx, id, 2.5, theme.path ?? accent, 1, 2.6);
+    if (this.hoveredId && this.hoveredId !== this.selectedId) this._ring(ctx, this.hoveredId, 2.5, theme.path ?? accent, 0.6, 2);
+    if (this.focusedId) this._ring(ctx, this.focusedId, 6.5, theme.focusRing ?? accent, 1, 2.2);
   }
 
   _cacheable() {
-    return this.perf.layerCache && !this._movingNow && !this.loading && !this._animatedEdges
-      && (this._now ?? 0) - this._lastScaleChange > 150 && this.nodes.length > 0;
+    return this.perf.layerCache && !this._movingNow && !this._loading && !this._animatedEdges && this.nodes.length > 0
+      && this._drawCost > this.perf.layerMinMs;
   }
 
-  /** The scene drawn once into an offscreen canvas covering the content's world bounds. */
+  /** Make the layer, or put it right, once nothing has happened for a moment. */
+  _layerSoon() {
+    clearTimeout(this._crispTimer);
+    this._crispTimer = setTimeout(() => { this._tidy = true; this.invalidateOverlay(); }, 160);
+  }
+
+  /**
+   * The scene drawn once into an offscreen canvas: all of it if it is small,
+   * else what is on screen and a margin around it, which then slides along with
+   * the view. While the zoom changes the layer is scaled; a moment later it is
+   * drawn again, sharp.
+   */
   _ensureLayer(W, H) {
-    const dpr = this._dpr, sc = this._scale;
-    const key = `${this._sceneVersion}|${this._motionSeq}|${sc}|${dpr}|${W}|${H}`;
-    if (this._layer && this._layer.key === key) return this._layer.ok ? this._layer : null;
-    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const o of this.nodeState.values()) {
-      if (o.opacity < 0.01) continue;
-      const m = o.visualRadius + 90;
-      x0 = Math.min(x0, o.x - m); x1 = Math.max(x1, o.x + m);
-      y0 = Math.min(y0, o.y - m); y1 = Math.max(y1, o.y + m);
+    const dpr = this._dpr, sc = this._scale, k = sc * dpr;
+    const key = `${this._geomKey}|${dpr}|${this._scale < this.perf.cardMinScale}|${this._scale < this.perf.labelMinScale}|${this._quietShown()}`;
+    if (this._boundsKey !== key) { this._boundsKey = key; this._bounds = this._sceneBounds(); }
+    const all = this._bounds;
+    const L = this._layer?.key === key ? this._layer : null, tidy = this._tidy;
+    this._tidy = false;
+    /** Whether the layer has everything that is on screen, and `m` screen widths more on each side. */
+    const holds = (m) => {
+      const v = this.viewRect(m);
+      return Math.max(v.x0, all.x0) >= L.x0 - 0.5 && Math.min(v.x1, all.x1) <= L.x1 + 0.5
+        && Math.max(v.y0, all.y0) >= L.y0 - 0.5 && Math.min(v.y1, all.y1) <= L.y1 + 0.5;
+    };
+    if (L && holds(0)) {
+      const zooming = this._viewAnim || (this._now ?? 0) - this._lastScaleChange < 140;
+      const good = L.scale === sc ? !L.margin || holds(L.margin / 2) : false;
+      if (good) return L;
+      if (L.scale === sc ? !tidy : zooming && sc / L.scale > 0.4 && sc / L.scale < 2.6) {
+        this._layerSoon();                                 // good enough while the view moves
+        return L;
+      }
     }
-    for (const b of this.chipBoxes) { x0 = Math.min(x0, b.x - 4); x1 = Math.max(x1, b.x + b.w + 4); y1 = Math.max(y1, b.y + b.h + 4); }
-    if (this.showRings) {
-      const r = Math.min(W, H) * 0.5 + 2;
-      x0 = Math.min(x0, W / 2 - r); x1 = Math.max(x1, W / 2 + r); y0 = Math.min(y0, H / 2 - r); y1 = Math.max(y1, H / 2 + r);
+    // The corner lies on a whole pixel of the screen, so that this picture is the very one it replaces, not half a pixel beside it.
+    const snap = ({ x0, y0, x1, y1 }) => { const x = (this._panX + x0 * sc) * dpr, y = (this._panY + y0 * sc) * dpr; return { x0: x0 - (x - Math.floor(x)) / k, y0: y0 - (y - Math.floor(y)) / k, x1, y1 }; };
+    let b = snap(all), pw = Math.ceil((b.x1 - b.x0) * k), ph = Math.ceil((b.y1 - b.y0) * k), margin = 0;
+    const { width: cw, height: ch } = this.canvas, room = Math.min(this.perf.layerMaxPixels * cw * ch, Math.max(LAYER_AREA, 1.21 * cw * ch));
+    if (pw * ph > room || pw > LAYER_SIDE || ph > LAYER_SIDE) {
+      margin = Math.max(0, Math.min((Math.sqrt(room / (cw * ch)) - 1) / 2 - 0.005, (LAYER_SIDE / Math.max(cw, ch) - 1) / 2));
+      const v = snap(this.viewRect(margin));
+      pw = Math.floor(W * dpr * (1 + 2 * margin)); ph = Math.floor(H * dpr * (1 + 2 * margin));
+      b = { x0: v.x0, y0: v.y0, x1: v.x0 + pw / k, y1: v.y0 + ph / k };
     }
-    const pw = Math.ceil((x1 - x0) * sc * dpr), ph = Math.ceil((y1 - y0) * sc * dpr);
-    const budget = this.perf.layerMaxPixels * this.canvas.width * this.canvas.height;
-    if (!(pw > 0 && ph > 0) || pw * ph > budget || pw > 8192 || ph > 8192) {
-      this._layer = { key, ok: false };
-      return null;
-    }
-    let canvas = this._layer?.canvas;
-    if (!canvas) canvas = document.createElement('canvas');
+    if (!(pw > 0 && ph > 0) || pw > LAYER_SIDE || ph > LAYER_SIDE) return null;
+    if (margin && L?.margin === margin && L.scale === sc && L.canvas.width === pw && L.canvas.height === ph && this._slideLayer(L, b, k)) return L;
+    const canvas = this._layer?.canvas ?? document.createElement('canvas');
     if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
-    const lctx = canvas.getContext('2d');
-    lctx.setTransform(1, 0, 0, 1, 0, 0);
-    lctx.clearRect(0, 0, pw, ph);
-    lctx.setTransform(sc * dpr, 0, 0, sc * dpr, -x0 * sc * dpr, -y0 * sc * dpr);
-    this._drawBase(lctx, W, H);
-    this._layer = { key, ok: true, canvas, x0, y0 };
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, pw, ph);
+    ctx.setTransform(k, 0, 0, k, -b.x0 * k, -b.y0 * k);
+    this._drawBase(ctx, b);
+    if (!margin) this._spare = null;
+    this._layer = { key, canvas, scale: sc, margin, x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 };
     this.layerBuilds = (this.layerBuilds ?? 0) + 1;
     return this._layer;
   }
 
-  _drawAura(ctx, min) {
-    const cp = this.springNodes.get(this.centerId);
-    if (!cp || !this.theme.centerAura) return;
-    ctx.save();
-    const aura = this.theme.centerAura;
-    const grad = ctx.createRadialGradient(cp.x, cp.y, 0, cp.x, cp.y, min * 0.18);
+  /** Move the layer over the scene to `b`: keep what it already has and draw only the strips that are new. */
+  _slideLayer(L, b, k) {
+    const old = L.canvas, w = old.width, h = old.height;
+    const dx = Math.round((b.x0 - L.x0) * k), dy = Math.round((b.y0 - L.y0) * k), nx = Math.abs(dx), ny = Math.abs(dy);
+    if (nx >= w || ny >= h || nx * h + ny * (w - nx) > 0.7 * w * h) return false;
+    const canvas = this._spare ?? document.createElement('canvas');
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    ctx.drawImage(old, -dx, -dy);
+    this._spare = old;
+    Object.assign(L, { canvas, x0: L.x0 + dx / k, y0: L.y0 + dy / k, x1: L.x1 + dx / k, y1: L.y1 + dy / k });
+    const strip = (x, y, sw, sh) => {
+      if (!sw || !sh) return;
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.beginPath();
+      ctx.rect(x, y, sw, sh);
+      ctx.clip();
+      ctx.setTransform(k, 0, 0, k, -L.x0 * k, -L.y0 * k);
+      this._drawBase(ctx, { x0: L.x0 + x / k, y0: L.y0 + y / k, x1: L.x0 + (x + sw) / k, y1: L.y0 + (y + sh) / k });
+      ctx.restore();
+    };
+    strip(dx > 0 ? w - nx : 0, 0, nx, h);
+    strip(dx > 0 ? 0 : nx, dy > 0 ? h - ny : 0, w - nx, ny);
+    this.layerSlides = (this.layerSlides ?? 0) + 1;
+    return true;
+  }
+
+  _drawAura(ctx) {
+    const cp = this.springNodes.get(this.centerId), aura = this.theme.centerAura;
+    if (!cp || !aura || this.cards) return;
+    const r = Math.min(110, Math.min(this.W, this.H) * 0.2);
+    const grad = ctx.createRadialGradient(cp.x, cp.y, 0, cp.x, cp.y, r);
     grad.addColorStop(0, aura);
     grad.addColorStop(1, aura.replace(/[\d.]+\)$/, '0)'));
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, cp.opacity));
     ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.arc(cp.x, cp.y, min * 0.18, 0, Math.PI * 2);
+    ctx.arc(cp.x, cp.y, r, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  _drawRings(ctx, W, H) {
-    const min = Math.min(W, H);
-    [0.22, 0.38, 0.50].forEach((f, i) => {
-      ctx.save();
-      ctx.globalAlpha = 0.12 - i * 0.03;
-      ctx.strokeStyle = this.theme.ringStroke;
-      ctx.lineWidth   = 0.5;
-      ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(W / 2, H / 2, min * f, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    });
+  /** Guide rings of the rings layout. */
+  _drawRings(ctx) {
+    const g = this.guide ?? { rx: Math.min(this.W, this.H), ry: Math.min(this.W, this.H) };
     ctx.save();
-    const cp = this.springNodes.get(this.centerId);
-    if (cp) {
-      const aura = this.theme.centerAura ?? 'rgba(2,185,185,.18)';
-      const grad = ctx.createRadialGradient(cp.x, cp.y, 0, cp.x, cp.y, min * 0.18);
-      grad.addColorStop(0,   aura);
-      grad.addColorStop(1,   aura.replace(/[\d.]+\)$/, '0)'));
-      ctx.fillStyle = grad;
+    ctx.strokeStyle = this.theme.ringStroke;
+    ctx.lineWidth = 0.75;
+    ctx.setLineDash([]);
+    [0.22, 0.38, 0.50].forEach((f, i) => {
+      ctx.globalAlpha = 0.14 - i * 0.03;
       ctx.beginPath();
-      ctx.arc(cp.x, cp.y, min * 0.18, 0, Math.PI * 2);
-      ctx.fill();
-    }
+      ctx.ellipse(this.W / 2, this.H / 2, g.rx * f, g.ry * f, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    });
     ctx.restore();
   }
 
-  /** Hull polygons for the current frame (cached while members stay within hullQuantum px). */
+  /** Hull polygons for the current frame. In motion one is kept while its members stay within hullQuantum px; at rest it fits them exactly. */
   hullShapes() {
     const out = [];
-    const q = this.perf.hullQuantum;
+    const q = this._movingNow ? this.perf.hullQuantum : 0.1;
     const keep = new Set();
     for (const g of this.groups || []) {
       const circles = [];
@@ -472,8 +736,8 @@ export class Renderer {
       for (const id of g.members || []) {
         const o = this.nodeState.get(id);
         if (!o || o.opacity < 0.05) continue;
-        circles.push({ x: o.x, y: o.y, r: o.visualRadius });
-        sig += id + ':' + Math.round(o.x / q) + ',' + Math.round(o.y / q) + ';';
+        circles.push(...outlineCircles(o));
+        sig += id + ':' + Math.round(o.x / q) + ',' + Math.round(o.y / q) + ',' + Math.round(o.hw) + ';';
         alpha = Math.max(alpha, o.opacity);
       }
       if (!circles.length) continue;
@@ -481,10 +745,15 @@ export class Renderer {
       let c = this._hullCache.get(g.id);
       if (!c || c.sig !== sig) {
         const poly = hullPolygon(circles, g.padding ?? 12);
-        c = { sig, poly, top: hullTop(poly) };
+        c = { sig, poly, at: null };
         this._hullCache.set(g.id, c);
       }
-      out.push({ group: g, poly: c.poly, top: c.top, alpha });
+      if (g.label && (!c.at || c.captions !== this.captions)) {
+        c.captions = this.captions;
+        const taken = [...this.captions, ...[...this.nodeState.values()].map(o => ({ x: o.x, y: o.y, hw: o.hw, hh: o.hh })), ...out.filter(h => h.at).map(h => ({ ...h.at, hh: 7 }))];
+        c.at = hullLabelSpot(c.poly, this.measure(String(g.label), `600 11px ${this.theme.font}`), taken);
+      }
+      out.push({ group: g, poly: c.poly, at: c.at, alpha });
     }
     for (const id of this._hullCache.keys()) if (!keep.has(id)) this._hullCache.delete(id);
     return out;
@@ -508,226 +777,236 @@ export class Renderer {
       ctx.setLineDash([]);
       ctx.stroke();
       if (h.group.label && this._scale >= this.perf.labelMinScale) {
-        ctx.globalAlpha = Math.min(1, 0.85 * h.alpha);
+        ctx.globalAlpha = Math.min(1, 0.95 * h.alpha);
         ctx.fillStyle = color;
-        ctx.font = `600 10px ${theme.font}`;
+        ctx.font = `600 11px ${theme.font}`;
         ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText(String(h.group.label), h.top[0], h.top[1] - 3);
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(h.group.label), h.at.x, h.at.y);
       }
       ctx.restore();
     }
   }
 
-  _drawNodes(ctx, lod = false) {
-    const lowZoom = this._scale < this.perf.labelMinScale;
-    const batch = this.theme._noShadow ? [] : null;
-    for (const node of this.nodes) {
-      const s = this.springNodes.get(node.id);
-      const o = this.nodeState.get(node.id);
-      if (!s || !o || o.opacity < 0.01) continue;
-
-      const isCenter = node.id === this.centerId;
-      node._opacity = o.opacity;
-      node._lp = this.labelPlacement.get(node.id) ?? null;
-      node._noLabel = lowZoom && !isCenter;
-      node._noSub = lod;
-
-      if (batch && !isCenter && isBatchableDisc(node)) {
-        batch.push({ node, x: s.x, y: s.y, r: o.visualRadius, opacity: o.opacity });
-        continue;
-      }
-      if (batch && batch.length) { drawDiscBatch(ctx, batch, this.theme); batch.length = 0; }
-      if (node.type === 'flag') {
-        drawFlagNode(ctx, node, s.x, s.y, isCenter, this.theme);
-      } else if (node.type === 'image') {
-        drawImageNode(ctx, node, s.x, s.y, isCenter, this.theme);
-      } else {
-        drawNode(ctx, node, s.x, s.y, isCenter, this.theme);
-      }
+  /** Lines that are not data: stems to toggles, and couples known only from a shared child (dashed). */
+  _drawLinks(ctx) {
+    if (!this.linkGeom.size) return;
+    const link = this.theme.link ?? { stroke: this.theme.edgeTypes?._fallback?.stroke ?? '#8b9ab3', width: 1.4 };
+    ctx.save();
+    ctx.strokeStyle = link.stroke;
+    ctx.lineWidth = link.width ?? 1.5;
+    for (const l of this.links) {
+      const g = this.linkGeom.get(l.id);
+      if (!g) continue;
+      ctx.globalAlpha = Math.min(this.nodeState.get(l.from).opacity, this.nodeState.get(l.to).opacity);
+      ctx.setLineDash(l.implied ? [3, 3] : []);
+      ctx.beginPath();
+      tracePath(ctx, g);
+      ctx.stroke();
     }
-    if (batch && batch.length) drawDiscBatch(ctx, batch, this.theme);
+    ctx.restore();
   }
 
-  _drawChips(ctx) {
-    if (this.chipBoxes.length) drawChipBatch(ctx, this.chipBoxes, this.theme);
+  /** The way from the node in hand to the centre. */
+  _drawTrail(ctx) {
+    const t = this.trail;
+    if (!t) return;
+    const { theme } = this;
+    ctx.save();
+    ctx.strokeStyle = theme.path ?? theme.accent ?? theme.centerGlow;
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    for (const id of t.edges) { const g = this.edgeGeom.get(id); if (g) tracePath(ctx, g, g.full); }
+    ctx.stroke();
+    ctx.restore();
+    for (const id of t.nodes) if (id !== this.centerId && id !== this.hoveredId && id !== this.selectedId) this._ring(ctx, id, 0.5, theme.path ?? theme.accent, 0.9, 1.8);
   }
 
-  _ring(ctx, id, extra, color, alpha, dash, width = 2) {
-    const node = this.nodes.find(n => n.id === id);
-    if (!node) return;
+  _drawNodes(ctx, clip, lod) {
+    const small = this._scale < this.perf.labelMinScale, far = this._scale < this.perf.cardMinScale;
+    const names = [], rest = [];
+    let centre = null;
+    for (const node of this.nodes) {
+      const o = this.nodeState.get(node.id);
+      if (!o || o.opacity < 0.01) continue;
+      const look = this.lookOf(node), lp = this.labelPlacement.get(node.id) ?? null, side = sideOf(look, lp);
+      if (!hits({ x0: o.x - side, y0: o.y - o.hh - 40, x1: o.x + side, y1: o.y + o.hh + 40 }, clip)) continue;
+      const it = { node, look, x: o.x, y: o.y, opacity: o.opacity, lp };
+      if (node.id === this.centerId) centre = it;
+      else if (it.look.kind === 'disc' || it.look.kind === 'stub') names.push(it);
+      else rest.push(it);
+    }
+    const noText = (it) => small && it.node.id !== this.centerId && it.look.kind !== 'stub';
+    const one = (it) => {
+      const { node, look, x, y } = it;
+      if (look.kind === 'disc' || look.kind === 'stub') { drawLooks(ctx, [it], this.theme, { noText }); return; }
+      ctx.save();
+      ctx.globalAlpha = it.opacity;
+      if (look.kind === 'card') { ctx.translate(x, y); paintOps(ctx, far ? look.far : look.ops); }
+      else if (look.kind === 'flag') drawFlagNode(ctx, node, look, x, y, this.theme, noText(it));
+      else drawImageNode(ctx, node, look, x, y, this.theme, noText(it));
+      ctx.restore();
+    };
+    for (const it of rest) one(it);
+    if (names.length) drawLooks(ctx, names, this.theme, { noText, noSub: lod, sprite: lod ? (look) => this._sprite(look) : null });
+    if (!small) for (const it of names) if (hasBadges(it.node)) {
+      ctx.save(); ctx.globalAlpha = it.opacity; drawBadges(ctx, it.node, it.look, it.x, it.y, this.theme); ctx.restore();
+    }
+    if (centre) {
+      one(centre);
+      if (hasBadges(centre.node)) drawBadges(ctx, centre.node, centre.look, centre.x, centre.y, this.theme);
+    }
+  }
+
+  /** A disc with its shadow and ring as a small picture, at about the current zoom. */
+  _sprite(look) {
+    if (look.hw !== look.hh || look.rr < look.hw || look.dash) return null;
+    const px = 1.3 ** Math.ceil(Math.log(this._scale * this._dpr) / Math.log(1.3) - 0.01), r = Math.round(look.hw * 2) / 2;
+    if (this._spriteKey !== `${px}|${this.theme.shadow}`) { this._spriteKey = `${px}|${this.theme.shadow}`; this._sprites = new Map(); }
+    const key = `${r}|${look.fill}|${look.ring}|${look.lw}`;
+    let s = this._sprites.get(key);
+    if (!s) {
+      const size = Math.ceil((r + look.lw + 3) * 2 * px), canvas = document.createElement('canvas');
+      canvas.width = canvas.height = size;
+      const c = canvas.getContext('2d');
+      c.setTransform(px, 0, 0, px, size / 2, size / 2);
+      drawLooks(c, [{ look: { ...look, r, hw: r, hh: r, rr: r, lines: null, alpha: 1 }, x: 0, y: 0, opacity: 1 }], this.theme);
+      this._sprites.set(key, s = { canvas, half: size / px / 2 });
+    }
+    return s;
+  }
+
+  _drawCaptions(ctx) {
+    if (!this.captions.length || this._scale < this.perf.labelMinScale) return;
+    const { theme } = this;
+    ctx.save();
+    ctx.font = `700 11.5px ${theme.font}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = theme.labelBackground ?? theme.background;
+    for (const c of this.captions) {
+      ctx.globalAlpha = this.captionAlpha ? this.captionAlpha(c.family) : 1;
+      ctx.strokeText(c.t, c.x, c.y);
+      ctx.fillStyle = theme.edgeFamilies?.[c.family]?.stroke ?? theme.nodeSubLabel;
+      ctx.fillText(c.t, c.x, c.y);
+    }
+    ctx.restore();
+  }
+
+  _ring(ctx, id, extra, color, alpha, width) {
     const o = this.nodeState.get(id);
     if (!o || o.opacity < 0.01) return;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
     ctx.lineWidth   = width;
-    ctx.setLineDash(dash);
+    ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.arc(o.x, o.y, o.visualRadius + extra, 0, Math.PI * 2);
+    outlinePath(ctx, o.x, o.y, o, extra);
     ctx.stroke();
     ctx.restore();
-  }
-
-  _drawHighlights(ctx) {
-    if (!this.highlightSet) return;
-    for (const id of this.highlightSet) {
-      if (this.nodeState.has(id)) this._ring(ctx, id, 4, this.theme.accent ?? this.theme.centerGlow, 0.9, [], 2.2);
-    }
-  }
-
-  _drawHoverRing(ctx) {
-    if (!this.hoveredId || this.hoveredId === this.centerId) return;
-    this._ring(ctx, this.hoveredId, 6, this.theme.centerGlow, 0.45, []);
-  }
-
-  _drawFocusRing(ctx) {
-    if (!this.focusedId) return;
-    this._ring(ctx, this.focusedId, 9, this.theme.focusRing ?? '#fff', 0.85, [3, 3]);
   }
 
   _drawSpinner(ctx, x, y) {
-    const t = Date.now() / 1000;
+    const t = this.reducedMotion ? 0 : clock() / 1000;
     ctx.save();
-    ctx.globalAlpha = 0.7;
+    ctx.globalAlpha = 0.8;
     ctx.strokeStyle = this.theme.centerGlow;
-    ctx.lineWidth   = 2.5;
+    ctx.lineWidth   = 3;
     ctx.setLineDash([]);
     ctx.beginPath();
-    ctx.arc(x, y, 20, t * 3, t * 3 + 2);
+    ctx.arc(x, y, 20, t * 4, t * 4 + 4.2);
     ctx.stroke();
     ctx.restore();
   }
 
-  _drawResetBtn(ctx, W) {
-    ctx.save();
-    ctx.globalAlpha = 0.35;
-    ctx.strokeStyle = this.theme.uiMuted ?? this.theme.ringStroke;
-    ctx.fillStyle   = this.theme.uiMuted ?? this.theme.ringStroke;
-    ctx.lineWidth   = 1.5;
-    ctx.setLineDash([]);
-    const bx = W - 22, by = 22;
-    ctx.beginPath();
-    ctx.arc(bx, by, 10, -Math.PI * 0.8, Math.PI * 0.8);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(bx + 8, by);
-    ctx.lineTo(bx + 4, by - 4);
-    ctx.lineTo(bx + 4, by + 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-  }
-
-  /**
-   * Subtle resting motion: a calm deterministic float (smooth sine drift per
-   * node). The legacy idle noise (theme.spring.idleNoise) now draws from a
-   * seeded generator (no unseeded randomness). Disabled under reduced motion.
-   * @returns {boolean} whether anything was nudged
-   */
-  _applyMotion() {
-    if (this.reducedMotion) return false;
-    const fl = this.theme.float;
-    if (fl && fl.amp && this.nodes.length <= this.perf.floatMaxNodes) {
-      this._t = (this._t ?? 0) + 1;
-      let i = 0;
-      for (const [id, s] of this.springNodes) {
-        if (id === this.centerId || s.targetOpacity === 0) { i++; continue; }
-        const phase = id.length * 1.7 + i * 0.9;
-        s.vx += Math.cos(this._t * fl.speed + phase) * fl.amp;
-        s.vy += Math.sin(this._t * fl.speed * 1.3 + phase) * fl.amp;
-        i++;
-      }
-      return this.springNodes.size > 1;
-    }
-    const amp = this.theme.spring.idleNoise ?? 0;
-    if (amp === 0 || this.nodes.length > this.perf.floatMaxNodes) return false;
-    for (const [id, s] of this.springNodes) {
-      if (id === this.centerId || s.targetOpacity === 0) continue;
-      s.vx += (this._rand() - 0.5) * 2 * amp;
-      s.vy += (this._rand() - 0.5) * 2 * amp;
-    }
-    return this.springNodes.size > 1;
-  }
-
-  /** Label placement inputs for the current scene at the given positions. */
+  /** Label placement inputs for the names of the current scene at the given positions. */
   labelItems(positions) {
     const items = [];
     for (const n of this.nodes) {
-      if (!hasDiscLabel(n)) continue;
+      const look = this.lookOf(n);
       const p = positions.get(n.id);
-      if (!p) continue;
-      const isCenter = n.id === this.centerId;
+      if (look.kind !== 'disc' || look.below || !p) continue;
       items.push({
-        id: n.id, x: p.x, y: p.y, r: visualRadius(n, isCenter),
-        text: String(n.label ?? ''), size: labelFontSize(n, isCenter),
-        insideY: insideLabelOffset(n, isCenter), fixed: isCenter, fitW: 2 * visualRadius(n, isCenter) - 4,
-        priority: (n.importance ?? n.popularity ?? 0.5),
+        id: n.id, x: p.x, y: p.y, r: look.r, hw: look.hw, hh: look.hh,
+        text: look.lines[0].t, size: look.lines[0].size, insideY: look.lines[0].mid,
+        fixed: n.id === this.centerId, clip: look.hero, fitW: look.fitW, priority: n.importance ?? n.popularity ?? 0.5,
       });
     }
     return items;
   }
 
-  /** A resolved, renderer-independent description of the current frame (for SVG export). */
-  snapshotScene({ fit = true, margin = 24 } = {}) {
+  // ── Export ───────────────────────────────────────────────────────────────
+
+  /** An export shows the graph the way it comes to rest, not a moment of its movement: run `fn` with everything in place. */
+  _atRest(fn) {
+    const { _panX, _panY, _scale, _movingNow } = this, was = [...this.springNodes.values()].map(s => [s, s.x, s.y, s.opacity]);
+    for (const [s] of was) { s.x = s.targetX; s.y = s.targetY; s.opacity = s.targetOpacity; }
+    const { panX, panY, scale } = this.viewTarget;
+    this._panX = panX; this._panY = panY; this._scale = scale;
+    this._movingNow = false;
+    this._geomKey = null;
+    try { return fn(); } finally {
+      for (const [s, x, y, o] of was) { s.x = x; s.y = y; s.opacity = o; }
+      Object.assign(this, { _panX, _panY, _scale, _movingNow, _geomKey: null });
+    }
+  }
+
+  /** A resolved, renderer-independent description of the graph at rest (for SVG export). */
+  snapshotScene(o) { return this._atRest(() => this._snapshot(o)); }
+
+  _snapshot({ fit = true, margin = 24 } = {}) {
     this._updateGeometry();
     const theme = this.theme;
     const styles = this._styleMap();
+    const ink = theme.nodeLabel ?? '#22202b';
     const scene = { W: this.W, H: this.H, vx: 0, vy: 0, background: theme.background, font: theme.font,
-      ink: theme.nodeLabel ?? '#22202b', hulls: [], edges: [], nodes: [], chips: [] };
+      ink, hulls: [], edges: [], nodes: [], chips: [], captions: [] };
     const ha = theme.hullAlpha ?? 0.08;
     for (const h of this.hullShapes()) {
       scene.hulls.push({ d: smoothPathD(h.poly), color: h.group.color ?? theme.hullColor ?? theme.accent,
-        alpha: ha * h.alpha, label: h.group.label, lx: h.top[0], ly: h.top[1] });
+        alpha: ha * h.alpha, label: h.group.label, lx: h.at?.x, ly: h.at ? h.at.y + 7 : 0 });
+    }
+    const link = theme.link ?? { stroke: '#8b9ab3', width: 1.4 };
+    for (const l of this.links) {
+      const g = this.linkGeom.get(l.id);
+      if (g) scene.edges.push({ d: pathD(g.pts), stroke: link.stroke, width: link.width ?? 1.5, dash: l.implied ? [3, 3] : [], alpha: 1 });
     }
     const active = new Set([this.hoveredEdgeId, this.selectedEdgeId, this.focusedEdgeId].filter(Boolean));
     for (const e of this.edges) {
       const st = styles.get(e.id), g = this.edgeGeom.get(e.id);
-      if (!st || st.hidden || !g) continue;
+      if (!st || st.hidden || !g || g.twin || (st.quiet && !this.inHand(e))) continue;
       const a = this.nodeState.get(e.from), b = this.nodeState.get(e.to);
       const alpha = Math.min(a.opacity, b.opacity) * st.alpha * (this.edgeAlpha ? this.edgeAlpha(e) : 1);
       if (alpha < 0.01) continue;
-      scene.edges.push({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, stroke: active.has(e.id) ? (theme.accent ?? st.stroke) : st.stroke,
+      scene.edges.push({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, mx: g.mx, my: g.my, ux: g.ux, uy: g.uy,
+        d: g.pts ? pathD(g.pts, g.smooth ? 0 : 7) : undefined,
+        stroke: active.has(e.id) ? (theme.accent ?? st.stroke) : st.stroke,
         width: st.width, dash: st.dash, alpha, arrow: st.arrow, strike: st.strike, uncertain: st.uncertain,
         label: active.has(e.id) ? e.label : undefined });
     }
-    for (const n of this.nodes) {
+    const order = [...this.nodes].sort((a, b) => (a.id === this.centerId) - (b.id === this.centerId));
+    for (const n of order) {
       const o = this.nodeState.get(n.id);
       if (!o || o.opacity < 0.01) continue;
-      const isCenter = n.id === this.centerId;
-      const lp = this.labelPlacement.get(n.id);
-      let stroke = langColor(theme, n.lang);
-      if (n.gender && theme.genderColors?.[n.gender]) stroke = theme.genderColors[n.gender];
-      const size = labelFontSize(n, isCenter);
-      const node = { id: n.id, x: o.x, y: o.y, r: o.visualRadius, fill: theme.nodeFill ?? '#ffffff', stroke,
-        strokeWidth: isCenter ? 2.6 : 1.6, ink: theme.nodeLabel ?? '#22202b', subInk: theme.nodeSubLabel, alpha: o.opacity,
-        labelSize: size };
-      if (n.type === 'stub') {
-        Object.assign(node, { shape: 'pill', w: 40, h: 22, stroke: theme.accent ?? theme.centerGlow, label: n.label, labelSize: 11 });
-      } else if (lp && !lp.hidden) {
-        node.label = lp.text;
-        if (lp.size) node.labelSize = lp.size;
-        node.labelX = o.x + lp.dx; node.labelY = o.y + lp.dy;
-        if (lp.inside) { node.sub = n.lang ? String(n.lang).toUpperCase() : undefined; node.subY = o.y + lp.dy + (isCenter ? 14 : 11); }
-      } else if (!lp) {
-        node.label = n.label;
-        node.labelY = o.y + (hasDiscLabel(n) ? insideLabelOffset(n, isCenter) : o.visualRadius + 9);
-      }
+      const look = this.lookOf(n);
+      const node = { id: n.id, x: o.x, y: o.y, r: o.visualRadius, hw: look.hw, hh: look.hh, alpha: o.opacity * (look.alpha ?? 1) };
+      node.ops = look.ops ?? nameOps(n, look, this.labelPlacement.get(n.id), theme);
       scene.nodes.push(node);
     }
+    for (const c of this.captions) scene.captions.push({ x: c.x, y: c.y, t: c.t, fill: theme.edgeFamilies?.[c.family]?.stroke ?? ink });
     for (const b of this.chipBoxes) {
-      scene.chips.push({ x: b.x, y: b.y, w: b.w, h: b.h, label: b.chip.label,
-        fill: theme.chipFill ?? '#fff', stroke: theme.chipStroke ?? 'rgba(20,20,30,0.2)', ink: theme.chipInk ?? '#22202b' });
+      scene.chips.push({ x: b.x, y: b.y, w: b.w, h: b.h, label: b.chip.label, size: CHIP_FONT_PX,
+        fill: theme.chipFill ?? '#fff', stroke: theme.chipStroke ?? 'rgba(20,20,30,0.2)', ink: theme.chipInk ?? ink });
     }
     if (fit && scene.nodes.length) {
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const n of scene.nodes) {
-        x0 = Math.min(x0, n.x - n.r - 40); x1 = Math.max(x1, n.x + n.r + 40);
-        y0 = Math.min(y0, n.y - n.r - 20); y1 = Math.max(y1, n.y + n.r + 30);
-      }
-      for (const c of scene.chips) { y1 = Math.max(y1, c.y + c.h); x0 = Math.min(x0, c.x); x1 = Math.max(x1, c.x + c.w); }
-      scene.vx = x0 - margin; scene.vy = y0 - margin;
-      scene.W = x1 - x0 + 2 * margin; scene.H = y1 - y0 + 2 * margin;
+      const b = this._sceneBounds();
+      scene.vx = b.x0 - margin + BESIDE; scene.vy = b.y0 - margin + 14;
+      scene.W = b.x1 - b.x0 + 2 * (margin - BESIDE); scene.H = b.y1 - b.y0 + 2 * margin - 28;
     }
     return scene;
   }
@@ -739,14 +1018,35 @@ export class Renderer {
     c.height = Math.round(this.H * scale);
     const ctx = c.getContext('2d');
     ctx.setTransform(scale, 0, 0, scale, 0, 0);
-    this._draw(ctx, this.W, this.H, { overlays: false });
-    this._dirty = true;
+    this._atRest(() => this._draw(ctx, this.W, this.H, { overlays: false }));
     return c;
   }
 
   destroy() {
     this.stop();
+    this._offAsset();
+    this._dprQuery?.removeEventListener?.('change', this._onDpr);
     this._ro.disconnect();
+    this._layer = this._spare = null;
     this.canvas.remove();
   }
+}
+
+/** A name's disc or pill (or a stub) as drawing operations, for export. */
+function nameOps(node, look, lp, theme) {
+  const ops = [{ k: 'box', x: -look.hw, y: -look.hh, w: 2 * look.hw, h: 2 * look.hh, r: look.rr, fill: look.fill, stroke: look.ring, lw: look.ring ? look.lw : 0, dash: look.dash }];
+  const text = (t, x, y, l, size = l.size) => ops.push({ k: 'text', x, y, t, size, weight: l.weight, family: theme.font, fill: l.fill, align: 'center', italic: l.italic });
+  if (!look.lines) {
+    if (node.label) text(node.label, 0, look.hh + 14, { size: 11, weight: 500, fill: theme.nodeLabel ?? '#22202b' });
+    return ops;
+  }
+  const out = look.below || (lp && !lp.inside && !lp.hidden);
+  look.lines.forEach((l, i) => {
+    if (i) text(l.t, 0, out || lp?.hidden ? l.alone : l.y, l);
+    else if (look.below) text(l.t, 0, look.hh + 13, { ...l, fill: theme.nodeLabel ?? l.fill });
+    else if (lp?.hidden) return;
+    else if (out) text(lp.text, lp.dx, lp.dy + (lp.size ?? l.size) * 0.35, { ...l, fill: theme.nodeLabel ?? l.fill }, lp.size);
+    else text(lp ? lp.text : l.t, 0, l.y, l, lp?.size);
+  });
+  return ops;
 }

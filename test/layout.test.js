@@ -90,3 +90,12 @@ test('computeTargets: returns a Map with an entry for every node', () => {
   const targets = computeTargets('a', NODES, EDGES, 800, 600);
   for (const n of NODES) assert.ok(targets.has(n.id), `missing target for ${n.id}`);
 });
+
+test('computeTargets: a period may be a year, a text with a year, or no year at all', () => {
+  const nodes = [{ id: 'a' }, { id: 'old', period: '1100–1300' }, { id: 'year', period: 1100 }, { id: 'none', period: 'Old Church Slavonic' }, { id: 'nan', period: NaN }, { id: 'later', period: 9999 }];
+  const t = computeTargets('a', nodes, nodes.slice(1).map(n => ({ from: 'a', to: n.id })), 800, 600);
+  const r = (id) => Math.round(Math.hypot(t.get(id).x - 400, t.get(id).y - 300));
+  assert.equal(r('old'), r('year'));
+  assert.ok(r('old') > r('none'));
+  assert.deepEqual([r('nan'), r('later')], [r('none'), r('none')]);
+});

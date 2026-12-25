@@ -1,70 +1,53 @@
-const STYLE = [
-  'position:absolute',
-  'pointer-events:none',
-  'top:0', 'left:0',
-  'background:#011838',
-  'border:1px solid rgba(2,185,185,.25)',
-  'border-left:3px solid #02b9b9',
-  'padding:8px 12px',
-  'font-family:"Noto Sans",sans-serif',
-  'font-size:12px',
-  'color:#fff',
-  'max-width:220px',
-  'line-height:1.5',
-  'z-index:10',
-  'opacity:0',
-  'transition:opacity .15s',
-].join(';');
+import { adoptStyles } from './ui.js';
+import { lifeSpan, nameOf } from './renderers/card.js';
 
 export function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
-function defaultRender(node) {
-  const sub = node.lang
-    ? `<div style="font-size:10px;opacity:.45;text-transform:uppercase;letter-spacing:.06em;margin-top:2px">${escapeHtml(node.lang)} · ${escapeHtml(node.type)}</div>`
-    : '';
-  const ipa = node.meta?.ipa
-    ? `<div style="color:#02b9b9;font-size:11px;margin-top:2px">${escapeHtml(node.meta.ipa)}</div>`
-    : '';
-  const q = node.quality != null
-    ? `<span style="font-size:9px;background:rgba(2,185,185,.1);color:#02b9b9;padding:1px 4px;margin-top:4px;display:inline-block">quality: ${escapeHtml(node.quality)}</span>`
-    : '';
-  return `<strong>${escapeHtml(node.label)}</strong>${sub}${ipa}${q}`;
+/** Name, then whatever is known in one line below it; `said` comes from the links (a share, a charge). */
+export function defaultTooltip(node, said = []) {
+  const ipa = node.ipa ?? node.meta?.ipa;
+  const facts = [...said, node.lang, lifeSpan(node), node.sub, node.note, ipa ? `/${String(ipa).replace(/^\/|\/$/g, '')}/` : '', node.quality != null ? `quality: ${node.quality}` : '']
+    .filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
+  return `<strong>${escapeHtml(nameOf(node))}</strong>${facts.length ? `<div class="mg-dim">${facts.map(escapeHtml).join(' · ')}</div>` : ''}`;
 }
 
 export class Tooltip {
   constructor(container) {
+    adoptStyles(container);
+    this._box = container;
     this._el = document.createElement('div');
-    this._el.style.cssText = STYLE;
+    this._el.className = 'mg-ui mg-tip';
+    this._el.setAttribute('aria-hidden', 'true');      // the mirror says the same to screen readers
     container.appendChild(this._el);
-    this._renderFn = defaultRender;
-    this._W = 0;
-    this._H = 0;
+    this._renderFn = defaultTooltip;
+    this._html = null;
   }
 
   /** Override the default HTML renderer. */
   setRenderFn(fn) { this._renderFn = fn; }
 
-  /** Update container dimensions (call after resize). */
-  setContainerSize(W, H) { this._W = W; this._H = H; }
+  setTheme(vars) { this._vars = vars; this._el.style.cssText = vars; }
 
-  show(node, canvasX, canvasY) {
-    this.showHTML(this._renderFn(node), canvasX, canvasY);
-  }
+  show(node, x, y, said) { this.showHTML(this._renderFn === defaultTooltip ? defaultTooltip(node, said) : this._renderFn(node), x, y); }
 
-  /** Show caller-rendered HTML (already escaped) at a canvas position. */
-  showHTML(html, canvasX, canvasY) {
+  /** Show caller-rendered HTML (already escaped) beside a canvas position, always inside the graph. */
+  showHTML(html, x, y) {
     if (!html) { this.hide(); return; }
-    this._el.innerHTML = html;
-    let x = canvasX + 28, y = canvasY - 10;
-    if (this._W && x + 230 > this._W) x = canvasX - 240;
-    if (this._H && y + 100 > this._H) y = Math.max(0, this._H - 110);
-    this._el.style.transform = `translate(${x}px,${y}px)`;
-    this._el.style.opacity   = '1';
+    if (html !== this._html) { this._el.innerHTML = html; this._html = html; }
+    const W = this._box.clientWidth || this._box.offsetWidth, H = this._box.clientHeight || this._box.offsetHeight;
+    const w = this._el.offsetWidth, h = this._el.offsetHeight;
+    const left = x + 18 + w <= W - 8 ? x + 18 : x - 18 - w >= 8 ? x - 18 - w : Math.max(8, Math.min(W - w - 8, x - w / 2));
+    const top = y + 14 + h <= H - 8 ? y + 14 : Math.max(8, y - 14 - h);
+    this._el.style.transform = `translate(${Math.round(left)}px,${Math.round(top)}px)`;
+    this._el.className = 'mg-ui mg-tip mg-on';
   }
 
-  hide() { this._el.style.opacity = '0'; }
+  hide() { this._el.className = 'mg-ui mg-tip'; }
+
+  /** Hide it and keep nothing of it in the page. */
+  clear() { this.hide(); this._el.innerHTML = ''; this._html = null; }
 
   destroy() { this._el.remove(); }
 }

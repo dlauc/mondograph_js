@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en" data-look="genealogy">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Family tree · mondograph</title>
+<link rel="icon" href="data:,">
+<script src="../shared/scheme.js"></script>
+<link rel="stylesheet" href="../shared/demo.css">
+</head>
+<body>
+<div class="top">
+  <header>
+    <h1><span>The Zorić family</span> <small>A made-up family. ■ men, ● women, “+2” opens hidden branches.</small></h1>
+    <input type="search" id="find" list="people" placeholder="Search" aria-label="Find a person" autocomplete="off">
+    <datalist id="people"></datalist>
+    <div class="group">
+      <div class="tabs" id="view" role="group" aria-label="View">
+        <button type="button" data-view="tree">Tree</button><button type="button" data-view="list">List</button>
+      </div>
+      <button type="button" class="icon" id="scheme" aria-label="Dark mode" title="Dark mode"></button>
+    </div>
+  </header>
+</div>
+<main>
+  <div id="graph"></div>
+  <div id="list" tabindex="0" hidden></div>
+  <aside class="panel" id="panel" aria-label="Details"></aside>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>

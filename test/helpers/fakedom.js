@@ -36,10 +36,13 @@ export class FakeElement {
     this.listeners = {};
     this.textContent = '';
     this.tabIndex = -1;
-    this.offsetWidth = 800;
-    this.offsetHeight = 600;
     if (tag === 'canvas') { this.width = 0; this.height = 0; this._ctx = fakeCtx(); }
   }
+  // As in a page, the canvas is as large as the element it fills.
+  get offsetWidth() { return this._width ?? ((this.tagName === 'CANVAS' && this.parentElement?.offsetWidth) || 800); }
+  set offsetWidth(v) { this._width = v; }
+  get offsetHeight() { return this._height ?? ((this.tagName === 'CANVAS' && this.parentElement?.offsetHeight) || 600); }
+  set offsetHeight(v) { this._height = v; }
   getContext() { return this._ctx; }
   appendChild(c) {
     if (c.parentElement) c.remove();

@@ -21,6 +21,9 @@ function priorityOf(n) {
  *   (outer ring first, then low `importance ?? popularity`) collapse into a stub
  *   `{id:'more:<family>', type:'stub', family, count, members, label:'+N'}`.
  *
+ * - `stretch: {x, y}` turns the rings into ellipses (default 1 × 1), so a wide
+ *   or a tall viewport is used in full; angle and closeness keep their meaning.
+ *
  * Pure and deterministic. The returned Map carries extra fields:
  * `stubs` (stub nodes, positioned in the Map), `collapsed` (Map id → stub id),
  * `family` (Map id → family), `sectors` ([{family,start,end,count,collapsed}]).
@@ -29,7 +32,7 @@ function priorityOf(n) {
  * @param {{W:number,H:number,centerId:string, sectorOrder?:string[], maxPerSector?:number,
  *   sectorExtra?:Object<string,number>, minLabelGap?:number, sectorGap?:number,
  *   minSectorAngle?:number, startAngle?:number, maxRing?:number, maxRows?:number,
- *   rowStep?:number, margin?:number, familyOf?:Function}} opts
+ *   rowStep?:number, margin?:number, familyOf?:Function, stretch?:{x:number,y:number}}} opts
  */
 export function sectors(graph, opts) {
   const { W, H, centerId } = opts;
@@ -46,8 +49,10 @@ export function sectors(graph, opts) {
   const margin      = opts.margin ?? 40;
   const order       = opts.sectorOrder ?? [];
   const cx = W / 2, cy = H / 2;
+  const sx = opts.stretch?.x ?? 1, sy = opts.stretch?.y ?? 1;
 
   const out = new Map();
+  out.stretch = { x: sx, y: sy };
   out.stubs = [];
   out.collapsed = new Map();
   out.family = new Map();
@@ -152,7 +157,10 @@ export function sectors(graph, opts) {
   const R = Math.max(40, Math.min(W, H) / 2 - margin);
   const radius = typeof opts.ringRadius === 'function'
     ? (r) => opts.ringRadius(r, R, maxRingUsed)
-    : (r) => (maxRingUsed <= 1 ? R * 0.62 : R * (0.4 + 0.6 * (r - 1) / (maxRingUsed - 1)));
+    : (r) => {                                              // the first ring clears the name in the middle, on a phone too
+      const inner = Math.max(R * 0.4, Math.min(96, R * 0.8));
+      return maxRingUsed <= 1 ? Math.max(R * 0.62, inner) : inner + (R - inner) * (r - 1) / (maxRingUsed - 1);
+    };
 
   let a = startAngle - widths[0] / 2;
   sectorItems.forEach((sec, si) => {
@@ -166,12 +174,13 @@ export function sectors(graph, opts) {
     for (const [ring, ids] of [...byRing.entries()].sort((p, q) => p[0] - q[0])) {
       const r = radius(ring);
       const n = ids.length;
-      const perNode = (w * r) / n;
+      const mid = a + w / 2;
+      const perNode = (w * r * Math.hypot(sx * Math.sin(mid), sy * Math.cos(mid))) / n;
       const rows = Math.max(1, Math.min(maxRows, Math.ceil(minGap / Math.max(1e-6, perNode))));
       ids.forEach((id, i) => {
         const ang = a + w * (i + 0.5) / n;
         const rr = r + (rows > 1 ? ((i % rows) - (rows - 1) / 2) * rowStep : 0);
-        out.set(id, { x: cx + rr * Math.cos(ang), y: cy + rr * Math.sin(ang) });
+        out.set(id, { x: cx + rr * sx * Math.cos(ang), y: cy + rr * sy * Math.sin(ang) });
       });
     }
     a += w + g;

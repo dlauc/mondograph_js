@@ -5,6 +5,10 @@
 //     label, weight, assertionId }
 // Style is keyed by family (colour) × provenance (stroke pattern) × status
 // (struck / hidden) × certainty ("?" glyph); `directed` draws an arrow.
+// A layout may route an edge (see routes.js); every other edge is straight.
+
+import { reach } from './shapes.js';
+import { routeGeometry, tracePath } from './routes.js';
 
 /**
  * Shorten a line so its endpoint sits on the boundary of a circle.
@@ -38,12 +42,14 @@ const PROVENANCE_DASH = {
  * Resolve the drawing style of an edge.
  * @param {object} edge
  * @param {object} theme  resolveTheme() output (edgeFamilies, edgeTypes)
- * @param {{showSuppressed?:boolean, backEdges?:Set<string>}} [state]
+ * @param {{showSuppressed?:boolean, backEdges?:Set<string>, routes?:Map}} [state]
+ *   `routes`: edges the layout routes get the theme's plain connector when it does not know their type
  */
 export function resolveEdgeStyle(edge, theme, state = {}) {
   const fam = edge.family != null ? theme.edgeFamilies?.[edge.family] : null;
   const typ = theme.edgeTypes?.[edge.type];
-  const base = fam ?? typ ?? theme.edgeFamilies?._default ?? theme.edgeTypes?._fallback
+  const routed = state.routes?.has(edge.id) ? { stroke: theme.link?.stroke ?? theme.edgeTypes?._fallback?.stroke, dash: [], width: theme.link?.width ?? 1.4 } : null;
+  const base = fam ?? typ ?? routed ?? theme.edgeFamilies?._default ?? theme.edgeTypes?._fallback
     ?? { stroke: '#64748b', dash: [3, 3], width: 1, arrow: false };
   const status = edge.status ?? 'open';
   const suppressed = status === 'suppressed' || status === 'excluded';
@@ -64,31 +70,47 @@ export function resolveEdgeStyle(edge, theme, state = {}) {
   };
 }
 
+const SINGLE_FROM = 60;
 const PARALLEL_SPACING = 6;
 const ARROW_SIZE = 7;
+
+/** Edges that run straight, grouped by the two nodes they join. Depends on the data only, so one result serves many frames. */
+export function pairEdges(edges, routes) {
+  const pairs = new Map();
+  for (const e of edges) {
+    if (routes?.get(e.id)) continue;
+    const k = e.from < e.to ? e.from + '\u0000' + e.to : e.to + '\u0000' + e.from;
+    const arr = pairs.get(k);
+    if (arr) arr.push(e); else pairs.set(k, [e]);
+  }
+  return [...pairs.values()];
+}
 
 /**
  * Screen geometry for every drawable edge: both ends clipped to the node
  * radii, parallel edges between the same pair offset sideways.
  * @param {object[]} edges
- * @param {Map<string,{x,y,visualRadius}>} nodeState
+ * @param {Map<string,{x,y,visualRadius?,hw?,hh?,rr?}>} nodeState  outline from hw/hh/rr, else a disc of visualRadius
  * @param {(edge)=>boolean} [hasArrow]
- * @returns {Map<string,{x1,y1,x2,y2,mx,my,edge}>}
+ * @param {Map<string,object>} [routes]  edge id → route, for edges that do not run straight
+ * @param {object[][]} [pairs]  pairEdges(edges, routes), if the caller has it
+ * @returns {Map<string,{x1,y1,x2,y2,mx,my,ux,uy,pts?,full?,twin?,edge}>}  `twin`: runs exactly where another edge does
  */
-export function computeEdgeGeometry(edges, nodeState, hasArrow) {
-  const pairs = new Map();
-  for (const e of edges) {
-    if (!nodeState.has(e.from) || !nodeState.has(e.to)) continue;
-    const k = e.from < e.to ? e.from + '\u0000' + e.to : e.to + '\u0000' + e.from;
-    let arr = pairs.get(k);
-    if (!arr) pairs.set(k, arr = []);
-    arr.push(e);
-  }
+export function computeEdgeGeometry(edges, nodeState, hasArrow, routes, pairs = pairEdges(edges, routes)) {
   const out = new Map();
-  for (const arr of pairs.values()) {
+  if (routes?.size) {
+    for (const e of edges) {
+      const route = routes.get(e.id);
+      if (!route || !nodeState.has(e.from) || !nodeState.has(e.to)) continue;
+      const g = routeGeometry(route, nodeState);
+      if (g) { g.edge = e; g.twin = !!route.twin; out.set(e.id, g); }
+    }
+  }
+  for (const arr of pairs) {
     const n = arr.length;
     arr.forEach((e, i) => {
       const a = nodeState.get(e.from), b = nodeState.get(e.to);
+      if (!a || !b) return;
       let dx = b.x - a.x, dy = b.y - a.y;
       const len = Math.hypot(dx, dy);
       if (len < 1) return;
@@ -97,8 +119,8 @@ export function computeEdgeGeometry(edges, nodeState, hasArrow) {
       const sgn = e.from < e.to ? 1 : -1;
       const off = n > 1 ? (i - (n - 1) / 2) * PARALLEL_SPACING * sgn : 0;
       const ox = -uy * off, oy = ux * off;
-      const ra = a.visualRadius ?? 0;
-      const rb = (b.visualRadius ?? 0) + (hasArrow && hasArrow(e) ? ARROW_SIZE : 0);
+      const ra = a.hw != null ? reach(a, ux, uy) : a.visualRadius ?? 0;
+      const rb = (b.hw != null ? reach(b, ux, uy) : b.visualRadius ?? 0) + (hasArrow && hasArrow(e) ? ARROW_SIZE : 0);
       if (len < ra + rb + 2) return;
       const x1 = a.x + ux * ra + ox, y1 = a.y + uy * ra + oy;
       const x2 = b.x - ux * rb + ox, y2 = b.y - uy * rb + oy;
@@ -121,6 +143,13 @@ export function hitTestEdges(px, py, geometry, tolerance = 6, accept) {
   const entries = geometry instanceof Map ? geometry.entries() : geometry.map(g => [g.id, g]);
   for (const [id, g] of entries) {
     if (accept && !accept(id)) continue;
+    if (g.pts) {
+      for (let i = 1; i < g.pts.length; i++) {
+        const d = pointSegmentDistance(px, py, g.pts[i - 1][0], g.pts[i - 1][1], g.pts[i][0], g.pts[i][1]);
+        if (d <= bestD) { bestD = d; best = id; }
+      }
+      continue;
+    }
     // cheap bbox reject
     if (px < Math.min(g.x1, g.x2) - bestD || px > Math.max(g.x1, g.x2) + bestD ||
         py < Math.min(g.y1, g.y2) - bestD || py > Math.max(g.y1, g.y2) + bestD) continue;
@@ -207,15 +236,15 @@ export function drawEdgeLabel(ctx, g, text, theme) {
   if (!text) return;
   ctx.save();
   ctx.setLineDash([]);
-  ctx.font = `600 10px ${theme.font}`;
-  const w = ctx.measureText(text).width + 10, h = 16;
+  ctx.font = `600 11px ${theme.font}`;
+  const w = ctx.measureText(text).width + 14, h = 20;
   const x = g.mx - w / 2, y = g.my - h - 6;
   ctx.globalAlpha = 1;
   ctx.fillStyle = theme.labelBackground ?? theme.background;
   ctx.strokeStyle = theme.accent ?? theme.centerGlow;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  if (ctx.roundRect) ctx.roundRect(x, y, w, h, 8); else ctx.rect(x, y, w, h);
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, h / 2); else ctx.rect(x, y, w, h);
   ctx.fill();
   ctx.stroke();
   ctx.fillStyle = theme.nodeLabel ?? '#22202b';
@@ -248,7 +277,7 @@ export function drawEdges(ctx, edges, nodeState, theme, state = {}) {
   const geoOf = (e, i) => geometry.get(e.id ?? `__e${i}`);
 
   const active = new Set([state.hoveredEdgeId, state.selectedEdgeId, state.focusedEdgeId].filter(Boolean));
-  const batches = new Map();
+  const styled = new Map(), batches = [];      // style → step of opacity → lines drawn alike
   const extras = [];
   edges.forEach((edge, i) => {
     const st = styleOf(edge);
@@ -261,27 +290,35 @@ export function drawEdges(ctx, edges, nodeState, theme, state = {}) {
     if (state.edgeAlpha) alpha *= state.edgeAlpha(edge);
     if (alpha < 0.01) return;
     if (active.has(edge.id)) { extras.push({ edge, g, st, alpha, active: true }); return; }
-    const width = st.width * (edge.weight != null ? Math.max(0.5, weight) : 1);
-    // level of detail while a large scene animates: dashes solid, marks skipped (arrows kept)
-    const dash = state.lod ? [] : st.dash;
-    const key = `${st.stroke}|${width}|${dash.join(',')}|${Math.round(alpha * 20)}`;
-    let b = batches.get(key);
-    if (!b) batches.set(key, b = { stroke: st.stroke, width, dash, alpha: Math.round(alpha * 20) / 20, segs: [] });
-    b.segs.push(g);
-    if (state.lod) { if (st.arrow) extras.push({ edge, g, st: { ...st, mark: null, strike: false, uncertain: false, animate: false }, alpha, active: false }); }
-    else if (st.arrow || st.mark || st.strike || st.uncertain || st.animate) extras.push({ edge, g, st, alpha, active: false });
+    const width = state.thin || st.width * (edge.weight != null ? Math.max(0.5, weight) : 1);
+    // level of detail while a large scene animates: dashes solid, marks skipped (arrows kept), `thin` on slow devices
+    const key = state.lod ? (st.solidKey ??= `${st.stroke}|${width}|`) : (st.key ??= `${st.stroke}|${width}|${st.dash.join(',')}`);
+    const step = Math.round(alpha * 20);
+    let steps = styled.get(key);
+    if (!steps) styled.set(key, steps = []);
+    if (!steps[step]) batches.push(steps[step] = { stroke: st.stroke, width, dash: state.lod ? [] : st.dash, alpha: step / 20, rank: st.rank ?? 0, segs: [] });
+    steps[step].segs.push(g);
+    if (st.arrow || (!state.lod && (st.mark || st.strike || st.uncertain || st.animate))) extras.push({ edge, g, st, alpha, active: false });
   });
 
-  for (const b of batches.values()) {
+  // Faint lines below strong ones, colours in the order of the data: what lies on top must not depend on what is on screen.
+  batches.sort((a, b) => a.alpha - b.alpha || a.rank - b.rank);
+  for (const b of batches) {
     ctx.save();
     ctx.globalAlpha = b.alpha;
     ctx.strokeStyle = b.stroke;
     ctx.lineWidth   = b.width;
     ctx.setLineDash(b.dash);
     if (b.dash.length && b.dash[0] < 2) ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (const g of b.segs) { ctx.moveTo(g.x1, g.y1); ctx.lineTo(g.x2, g.y2); }
-    ctx.stroke();
+    // One path keeps crossings of faint lines even, but a path of hundreds of
+    // lines takes the browser 2–3 times as long to paint as the lines one by one.
+    // Connectors run along a common trunk, which would grow thicker with each one.
+    const step = b.segs.length > SINGLE_FROM && !b.segs.some(g => g.pts) ? 1 : SINGLE_FROM;
+    for (let i = 0; i < b.segs.length; i += step) {
+      ctx.beginPath();
+      for (let j = i; j < Math.min(i + step, b.segs.length); j++) tracePath(ctx, b.segs[j]);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
@@ -303,6 +340,7 @@ export function drawEdges(ctx, edges, nodeState, theme, state = {}) {
     const { g, st, alpha, edge } = x;
     const m = bucket(st.stroke, alpha);
     if (st.arrow) m.arrows.push(g);
+    if (state.lod) continue;
     if (st.mark === 'community') m.community.push(g);
     if (st.strike) m.strikes.push(g);
     if (st.uncertain) m.uncertain.push(g);
@@ -312,10 +350,10 @@ export function drawEdges(ctx, edges, nodeState, theme, state = {}) {
     ctx.save();
     ctx.globalAlpha = m.alpha;
     ctx.setLineDash([]);
-    if (m.arrows.length) {
+    ctx.fillStyle = m.color;
+    for (let i = 0; i < m.arrows.length; i += 12) {
       ctx.beginPath();
-      for (const g of m.arrows) arrowPath(ctx, g);
-      ctx.fillStyle = m.color;
+      for (let j = i; j < Math.min(i + 12, m.arrows.length); j++) arrowPath(ctx, m.arrows[j]);
       ctx.fill();
     }
     if (m.community.length) {
@@ -351,8 +389,7 @@ export function drawEdges(ctx, edges, nodeState, theme, state = {}) {
     ctx.lineWidth = st.width + 1.6;
     ctx.setLineDash(st.dash);
     ctx.beginPath();
-    ctx.moveTo(g.x1, g.y1);
-    ctx.lineTo(g.x2, g.y2);
+    tracePath(ctx, g, g.full);
     ctx.stroke();
     ctx.setLineDash([]);
     if (st.arrow) drawArrowhead(ctx, g.x1, g.y1, g.x2, g.y2, accent);

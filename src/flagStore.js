@@ -5,6 +5,8 @@
 // app (the frontend bundles flag-icons 1x1 SVGs into /flags/). Loading uses an
 // <Image> element so SVGs rasterise correctly for canvas drawImage.
 
+import { assetReady } from './assets.js';
+
 let BASE = '/flags/';
 
 // iso(lower) → { status:'loading'|'loaded'|'error', img, loadedAt, promise }
@@ -37,7 +39,7 @@ function loadOne(iso) {
   entry.promise = new Promise((resolve) => {
     if (typeof Image === 'undefined') { entry.status = 'error'; resolve(); return; }
     const img = new Image();
-    img.onload  = () => { entry.img = img; entry.status = 'loaded'; entry.loadedAt = Date.now(); resolve(); };
+    img.onload  = () => { entry.img = img; entry.status = 'loaded'; entry.loadedAt = Date.now(); assetReady(FADE_MS); resolve(); };
     img.onerror = () => { entry.status = 'error'; resolve(); };
     img.src = resolveFlagUrl(iso);
   });

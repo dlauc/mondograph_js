@@ -8,6 +8,7 @@
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
   
   :root {
+    color-scheme: dark;
     --bg-dark: #020f20;
     --brand-teal: #02b9b9;
     --brand-glow: rgba(2, 185, 185, 0.2);
@@ -353,6 +354,14 @@
     padding: 12px;
     border: 1px dashed rgba(255, 255, 255, 0.08);
     border-radius: 8px;
+  }
+
+  /* Small screens: the graph first, the side columns below it */
+  @media (max-width: 960px) {
+    body { height: auto; min-height: 100vh; overflow: auto; }
+    .workspace { flex-direction: column; overflow: visible; }
+    #graph { order: -1; flex: none; width: 100%; height: 70vh; min-height: 380px; }
+    .sidebar-left, .sidebar-right { width: 100%; border: 0; border-top: 1px solid var(--border-color); overflow: visible; }
   }
 </style>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&family=Noto+Sans:wght@400;500;700&display=swap" rel="stylesheet">

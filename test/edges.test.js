@@ -1,7 +1,7 @@
 // test/edges.test.js
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { drawEdges, clipToRadius } from '../src/edges.js';
+import { drawEdges, clipToRadius, computeEdgeGeometry } from '../src/edges.js';
 
 function makeMockCtx() {
   const calls = [];
@@ -124,4 +124,18 @@ test('drawEdges: skips zero-length edge (from === to position)', () => {
   };
   drawEdges(ctx, [{ from:'a', to:'b', type:'derives_from' }], nodeState, theme);
   assert.ok(!ctx.calls.includes('stroke'), 'zero-length edge should be skipped');
+});
+
+test('connectors that share a trunk are painted together, so it does not grow thicker with each one', () => {
+  const count = (route) => {
+    const ns = new Map([['p', { x: 0, y: 0, hw: 60, hh: 20, rr: 8, opacity: 1 }]]), edges = [], routes = new Map();
+    for (let i = 0; i < 100; i++) { ns.set(`o${i}`, { x: 300, y: 40 * i - 2000, hw: 60, hh: 16, rr: 8, opacity: 1 }); edges.push({ id: `e${i}`, from: `o${i}`, to: 'p', type: 'owns' }); routes.set(`e${i}`, { t: 'elbow', a: 'p', b: `o${i}`, axis: 'x' }); }
+    let strokes = 0; const ctx = new Proxy({}, { get: (o, k) => (k === 'stroke' ? () => { strokes++; } : o[k] ?? (() => {})), set: (o, k, v) => { o[k] = v; return true; } });
+    const geometry = computeEdgeGeometry(edges, ns, () => false, route ? routes : new Map());
+    assert.equal(!!geometry.get('e1').pts, route);
+    drawEdges(ctx, edges, ns, { edgeTypes: { owns: { stroke: '#123', width: 1.4 } } }, { geometry });
+    return strokes;
+  };
+  assert.ok(count(true) <= 2, 'a hundred connectors in at most two strokes');
+  assert.equal(count(false), 100, 'straight lines one by one: that many are painted faster so');
 });

@@ -45,6 +45,8 @@ function make(extra = {}) {
 beforeEach(() => { make(); });
 
 const tick = () => new Promise(r => setTimeout(r, 0));
+/** pick() at a layout position: the view may be fitted, so go through toScreen(). */
+const pickAt = (x, y) => { const s = g.toScreen(x, y); return g.pick(s.x, s.y); };
 
 test('ThinkGraph is an alias of MondoGraph', () => {
   assert.equal(ThinkGraph, MondoGraph);
@@ -158,16 +160,16 @@ test('pick(): chips, then nodes, then edges', () => {
   const box = r.chipBoxes.find(b => b.nodeId === 'ivan');
   assert.ok(box, 'centre chips laid out');
   assert.ok(!r.chipBoxes.some(b => b.chip.id === 'ch3'), 'suppressed chip hidden');
-  const hit = g.pick(box.x + 3, box.y + 3);
+  const hit = pickAt(box.x + 3, box.y + 3);
   assert.equal(hit.kind, 'chip');
   assert.equal(hit.nodeId, 'ivan');
   const j = g.positionOf('juan');
-  assert.deepEqual(g.pick(j.x, j.y), { kind: 'node', id: 'juan' });
+  assert.deepEqual(pickAt(j.x, j.y), { kind: 'node', id: 'juan' });
   const geo = r.edgeGeom.get('e1');
-  assert.deepEqual(g.pick(geo.mx, geo.my), { kind: 'edge', id: 'e1' });
+  assert.deepEqual(pickAt(geo.mx, geo.my), { kind: 'edge', id: 'e1' });
   assert.equal(r.edgeGeom.has('e6'), true);
   const g6 = r.edgeGeom.get('e6');
-  assert.notEqual(g.pick(g6.mx, g6.my)?.id, 'e6', 'suppressed edge not hittable');
+  assert.notEqual(pickAt(g6.mx, g6.my)?.id, 'e6', 'suppressed edge not hittable');
 });
 
 test('clicks: edge → onEdgeSelect + selected state; chip → onChipSelect; background clears', () => {
@@ -176,13 +178,14 @@ test('clicks: edge → onEdgeSelect + selected state; chip → onChipSelect; bac
   g.renderer.frame(1e9);
   const canvas = g.renderer.canvas;
   const click = (x, y) => { canvas.dispatch('pointerdown', { pointerId: 1, clientX: x, clientY: y }); canvas.dispatch('pointerup', { pointerId: 1 }); canvas.dispatch('click', { clientX: x, clientY: y }); };
+  const clickAt = (x, y) => { const s = g.toScreen(x, y); click(s.x, s.y); };
   const geo = g.renderer.edgeGeom.get('e1');
-  click(geo.mx, geo.my);
+  clickAt(geo.mx, geo.my);
   assert.deepEqual(calls.edge, ['e1']);
   assert.equal(g.selectedEdge.id, 'e1');
   assert.equal(g.renderer.selectedEdgeId, 'e1');
   const box = g.renderer.chipBoxes.find(b => b.chip.id === 'ch1');
-  click(box.x + 2, box.y + 2);
+  clickAt(box.x + 2, box.y + 2);
   assert.deepEqual(calls.chip, [['ivan', 'ch1']]);
   click(5, 590);
   assert.deepEqual(calls.edge, ['e1', null]);
@@ -199,7 +202,7 @@ test('showSuppressed reveals suppressed edges and chips', () => {
   g.renderer.frame(1e9);
   assert.ok(g.renderer.chipBoxes.some(b => b.chip.id === 'ch3'));
   const g6 = g.renderer.edgeGeom.get('e6');
-  assert.equal(g.pick(g6.mx, g6.my)?.id, 'e6');
+  assert.equal(pickAt(g6.mx, g6.my)?.id, 'e6');
 });
 
 test('labels are placed for the scene and never overlap', () => {

@@ -41,6 +41,13 @@ export function hullPolygon(circles, pad = 12, samples = 12) {
   return convexHull(pts);
 }
 
+/** An outline {x, y, hw, hh, rr} as the circles in its corners. */
+export function outlineCircles(o) {
+  const ix = o.hw - o.rr, iy = o.hh - o.rr, out = [];
+  for (const sx of ix > 0.5 ? [-1, 1] : [0]) for (const sy of iy > 0.5 ? [-1, 1] : [0]) out.push({ x: o.x + sx * ix, y: o.y + sy * iy, r: o.rr });
+  return out;
+}
+
 /** Trace a closed, smoothed path through the polygon (quadratics via midpoints). */
 export function traceSmooth(ctx, poly) {
   const n = poly.length;
@@ -70,9 +77,25 @@ export function smoothPathD(poly) {
   return d + 'Z';
 }
 
-/** Top-most point of a polygon (where the hull label sits). */
-export function hullTop(poly) {
-  let best = poly[0];
-  for (const p of poly) if (p[1] < best[1]) best = p;
-  return best;
+/**
+ * Where a hull's label goes: just outside the outline, as high up as there is
+ * room for it.
+ * @param {Array<[number,number]>} poly
+ * @param {number} w  text width
+ * @param {Array<{x,y,hw,hh}>} taken  boxes to stay clear of
+ * @returns {{x:number, y:number, hw:number}}
+ */
+export function hullLabelSpot(poly, w, taken = []) {
+  const hw = w / 2, hh = 7;
+  const cx = poly.reduce((s, p) => s + p[0], 0) / poly.length, cy = poly.reduce((s, p) => s + p[1], 0) / poly.length;
+  let best = null, top = null;
+  for (const [x, y] of poly) {
+    const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
+    const out = Math.min(hw / Math.max(1e-6, Math.abs(ux)), hh / Math.max(1e-6, Math.abs(uy))) + 4;
+    const at = { x: x + ux * out, y: y + uy * out, hw };
+    if (!top || at.y < top.y) top = at;
+    if (best && at.y >= best.y) continue;
+    if (!taken.some(b => Math.abs(b.x - at.x) < b.hw + hw + 4 && Math.abs(b.y - at.y) < b.hh + hh + 2)) best = at;
+  }
+  return best ?? top;
 }

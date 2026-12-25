@@ -9,10 +9,20 @@
 //
 // Keys on a node:  ←/→ previous/next neighbour of the anchor,
 //                  ↓ step into the focused node's neighbours, ↑ step back out,
-//                  Home centre, Enter/Space re-centre (or expand a stub),
-//                  Esc back().
+//                  Home centre, Enter/Space (or a screen reader's own
+//                  "activate") re-centre, or expand a stub,
+//                  Esc back(), + and - zoom, 0 fit to view.
+// In family trees and ownership views the arrows follow the picture instead:
+// each goes to the card in that direction, along the lines where there is one.
 // Keys on an edge/chip: Enter/Space activate (onEdgeSelect / onChipSelect),
 //                  Esc returns to its node.
+
+import { resolveStrings } from './strings.js';
+import { kinOf } from './layouts/kinship.js';
+import { tieOf, shareText } from './layouts/ownership.js';
+import { lifeSpan, nameOf } from './renderers/card.js';
+
+const EN = resolveStrings('en');
 
 const HIDDEN = [
   'position:absolute', 'width:1px', 'height:1px', 'margin:-1px', 'padding:0',
@@ -21,23 +31,41 @@ const HIDDEN = [
 ].join(';');
 
 export function defaultDescribeNode(node, ctx = {}) {
-  const parts = [String(node.label ?? node.id)];
-  if (node.type === 'stub') parts[0] = `${node.count ?? ''} more ${node.family ?? ''}`.replace(/\s+/g, ' ').trim();
-  if (ctx.isCenter) parts.push('centre');
-  if (ctx.edge && ctx.anchor) parts.push(ctx.describeEdge ? ctx.describeEdge(ctx.edge, ctx) : defaultDescribeEdge(ctx.edge, ctx));
+  const s = ctx.strings ?? EN;
+  if (node.type === 'stub' && node.toggle === 'also') return [s.also(1, ctx.ofLabel ?? node.label), node.share].filter(Boolean).join(', ');
+  if (node.type === 'stub' && node.toggle) return node.open ? s.hide(ctx.ofLabel ?? '') : s[node.toggle](node.count, ctx.ofLabel ?? '');
+  const parts = [node.type === 'stub' && !(node.count == null && node.label) ? s.more(node.count ?? '', node.family && node.family !== 'holds' ? node.family : '').trim() : nameOf(node)];
+  const about = [lifeSpan(node).replace(/^\* /, `${s.born} `).replace(/^† /, `${s.died} `), node.sub, node.note].filter(Boolean);
+  if (node.type !== 'stub') parts.push(...about.filter((x, i) => about.indexOf(x) === i));
+  if (ctx.isCenter) parts.push(s.centre);
+  if (ctx.edge && ctx.anchor) for (const e of ctx.edges ?? [ctx.edge]) parts.push((ctx.describeEdge ?? defaultDescribeEdge)(e, ctx));
   else if (node.lang) parts.push(String(node.lang));
-  if (ctx.index != null && ctx.total != null) parts.push(`${ctx.index} of ${ctx.total}`);
+  if (ctx.index != null && ctx.total != null) parts.push(s.of(ctx.index, ctx.total));
   return parts.join(', ');
 }
 
 export function defaultDescribeEdge(edge, ctx = {}) {
-  const other = ctx.anchor ? ctx.anchor.label ?? ctx.anchor.id : null;
-  const rel = edge.label ?? String(edge.family ?? edge.type ?? 'related').replace(/[-_]/g, ' ');
+  const s = ctx.strings ?? EN;
+  const other = ctx.anchor ? nameOf(ctx.anchor) : null;
+  const kin = kinOf(edge), read = kin ? null : (ctx.tieOf ?? tieOf)(edge);
+  const tie = read === 'holds' && edge.label && edge.share == null && !/\d/.test(edge.label) ? null : read;      // "shares a root" is no share
   const extra = [];
-  if (edge.provenance) extra.push(edge.provenance);
+  if (edge.provenance && !(edge.provenance === 'recorded' && (kin || tie))) extra.push(edge.provenance);
   if (edge.certainty === 'uncertain') extra.push('uncertain');
   if (edge.status && edge.status !== 'open') extra.push(edge.status);
-  return (other ? `${rel} ${other}` : rel) + (extra.length ? ` (${extra.join(', ')})` : '');
+  const tail = extra.length ? ` (${extra.join(', ')})` : '';
+  // Kinship and ownership read differently from each end; say it from this node's side.
+  if (other != null && ctx.node) {
+    const first = edge.from === ctx.node.id, own = String(edge.label ?? '').trim();
+    /** The sentence, and the page's own words for the link where they say more ("wed 1900"). */
+    const say = (t) => (own && !t.toLowerCase().includes(own.toLowerCase()) ? `${t} (${[own, ...extra].join(', ')})` : t + tail);
+    if (kin) return say((kin === 'partner' ? s.partnerOf : (kin === 'parent') === first ? s.parentOf : s.childOf)(other));
+    if (tie === 'holds') return (first ? s.holds : s.heldBy)(shareText([edge]).text, other) + tail;
+    if (tie === 'charge') return (first ? s.chargeOn(edge.label, other) : `${edge.label ?? s.chargeOn('', '').trim()}, ${other}`) + tail;
+    if (tie === 'heir') return say((first ? s.heirOf : s.hasHeir)(other));
+  }
+  const rel = edge.label ?? String(edge.family ?? edge.type ?? 'related').replace(/[-_]/g, ' ');
+  return (other ? `${rel} ${other}` : rel) + tail;
 }
 
 export class A11yMirror {
@@ -46,11 +74,13 @@ export class A11yMirror {
    * @param {object} host  callbacks: getScene(), neighbours(id), recentre(id),
    *   back(), activateEdge(edge), activateChip(node, chip), setFocus(id|null),
    *   setFocusedEdge(id|null), setFocusedChip(nodeId, chipId|null)
-   * @param {{label?:string, describeNode?:Function, describeEdge?:Function, drawerId?:string}} opts
+   *   Optional: zoom(dir), fit(); for spatial layouts neighbourToward(id, key) and reasonOf(id) → {edge, edges, anchor}
+   * @param {{label?:string, describeNode?:Function, describeEdge?:Function, drawerId?:string, strings?:object}} opts
    */
   constructor(container, host, opts = {}) {
     this.host = host;
     this.opts = opts;
+    this.s = opts.strings ?? EN;
     this.root = document.createElement('div');
     this.root.className = 'mg-a11y';
     this.root.setAttribute('role', 'application');
@@ -76,26 +106,34 @@ export class A11yMirror {
 
     this._onKey = (e) => this._key(e);
     this._onFocusIn = (e) => this._focusIn(e);
+    this._onClick = (e) => this._press(e.target);
+    this._onKeyUp = (e) => { if (e.key === ' ') e.preventDefault(); };      // or some browsers click as well
     this._onFocusOut = (e) => {
-      if (!this.root.contains(e.relatedTarget)) { this.host.setFocusedEdge(null); this.host.setFocusedChip(null, null); }
+      if (this.root.contains(e.relatedTarget)) return;
+      this.host.setFocusedEdge(null); this.host.setFocusedChip(null, null); this.host.setFocus(null);
     };
     this.root.addEventListener('keydown', this._onKey);
+    this.root.addEventListener('keyup', this._onKeyUp);
+    this.root.addEventListener('click', this._onClick);
     this.root.addEventListener('focusin', this._onFocusIn);
     this.root.addEventListener('focusout', this._onFocusOut);
   }
 
-  get hasFocus() { return typeof document !== 'undefined' && this.root.contains(document.activeElement); }
+  /** The element with the focus, also when the graph is inside a web component. */
+  get _active() { return this.root.getRootNode?.().activeElement ?? (typeof document !== 'undefined' ? document.activeElement : null); }
+  get hasFocus() { return !!this._active && this.root.contains(this._active); }
 
   _describeNode(node, ctx) {
     const fn = this.opts.describeNode ?? defaultDescribeNode;
-    return fn(node, { ...ctx, describeEdge: this.opts.describeEdge ?? defaultDescribeEdge });
+    return fn(node, { ...ctx, node, tieOf: this.host.tieOf, strings: this.s, ofLabel: node.type === 'stub' && node.of != null ? this.host.labelOf?.(node.of) : undefined,
+      describeEdge: this.opts.describeEdge ?? defaultDescribeEdge });
   }
   _describeEdge(edge, ctx) {
-    return (this.opts.describeEdge ?? defaultDescribeEdge)(edge, ctx);
+    return (this.opts.describeEdge ?? defaultDescribeEdge)(edge, { ...ctx, tieOf: this.host.tieOf, strings: this.s });
   }
 
-  /** Rebuild the mirror from the scene (keyed: existing elements are reused). */
-  sync() {
+  /** Bring the mirror up to date with the scene; writes only what changed. `recentring`: recentred() follows. */
+  sync(recentring = false) {
     const { nodes, centerId } = this.host.getScene();
     const hadFocus = this.hasFocus;
     const keep = new Set();
@@ -115,8 +153,12 @@ export class A11yMirror {
         this.items.set(n.id, it);
         this.list.appendChild(li);     // existing items are never moved: moving blurs focus
       }
-      it.btn.textContent = this._describeNode(n, { isCenter: n.id === centerId });
-      if (n.id === centerId) it.btn.setAttribute('aria-current', 'true'); else it.btn.removeAttribute('aria-current');
+      const isCenter = n.id === centerId, text = this._describeNode(n, { ...this.host.reasonOf?.(n.id), isCenter });
+      if (it.text !== text) it.btn.textContent = it.text = text;
+      if (it.isCenter !== isCenter) {
+        it.isCenter = isCenter;
+        if (isCenter) it.btn.setAttribute('aria-current', 'true'); else it.btn.removeAttribute('aria-current');
+      }
     }
     for (const [id, it] of this.items) {
       if (!keep.has(id)) { it.li.remove(); this.items.delete(id); }
@@ -127,10 +169,9 @@ export class A11yMirror {
       this.anchorStack = [];
     }
     if (this.anchorId && !this.items.has(this.anchorId)) { this.anchorId = centerId; this.anchorStack = []; }
-    this._roving();
-    const active = typeof document !== 'undefined' ? document.activeElement : null;
+    const active = this._active;
     const onDetail = hadFocus && active && active.classList?.contains('mg-detail') ? active.dataset : null;
-    this._details();
+    if (!recentring) { this._roving(); this._details(); }
     if (hadFocus && !this.hasFocus && this.focusId) {
       // re-rendering the details removed the focused edge/chip button: restore it
       let target = null;
@@ -152,18 +193,18 @@ export class A11yMirror {
     const c = nodes.find(n => n.id === centerId);
     if (c) {
       const total = this.host.neighbours(centerId).length;
-      this.announce(`${this._describeNode(c, { isCenter: true })}, ${total} linked`);
+      this.announce(`${this._describeNode(c, { isCenter: true })}, ${this.s.linked(total)}`);
     }
   }
 
-  focusNode(id, { announce = true, move = true } = {}) {
+  focusNode(id, { announce = true, move = true, from = null } = {}) {
     if (!this.items.has(id)) return false;
     this.focusId = id;
     this._roving();
     this._details();
     if (move) this.items.get(id).btn.focus({ preventScroll: true });
     this.host.setFocus(id);
-    if (announce) this.announce(this._contextText(id));
+    if (announce) this.announce(this._contextText(id, from));
     return true;
   }
 
@@ -173,38 +214,47 @@ export class A11yMirror {
     return false;
   }
 
-  _contextText(id) {
+  /**
+   * What a node is, and how it relates to `from` (default: the anchor). In a tree or an ownership view
+   * a card that is not linked to that one says why it is there: whose child it is, what it holds.
+   */
+  _contextText(id, from = null) {
     const { nodes, centerId } = this.host.getScene();
     const node = nodes.find(n => n.id === id);
     if (!node) return '';
-    if (this.anchorId && this.anchorId !== id) {
+    if (from != null) {
+      const links = (this.host.edgesOf?.(id) ?? []).filter(x => x.id === from), link = links[0];
+      if (link) return this._describeNode(node, { edge: link.edge, edges: links.map(x => x.edge), anchor: nodes.find(n => n.id === from), isCenter: id === centerId });
+    } else if (this.anchorId && this.anchorId !== id) {
       const nbs = this.host.neighbours(this.anchorId);
       const i = nbs.findIndex(x => x.id === id);
       const anchor = nodes.find(n => n.id === this.anchorId);
-      if (i >= 0) return this._describeNode(node, { edge: nbs[i].edge, anchor, index: i + 1, total: nbs.length, isCenter: id === centerId });
+      if (i >= 0) return this._describeNode(node, { edge: nbs[i].edge, edges: nbs[i].edges, anchor, index: i + 1, total: nbs.length, isCenter: id === centerId });
     }
-    return this._describeNode(node, { isCenter: id === centerId });
+    return this._describeNode(node, { ...this.host.reasonOf?.(id), isCenter: id === centerId });
   }
 
   _roving() {
-    for (const [id, it] of this.items) it.btn.tabIndex = id === this.focusId ? 0 : -1;
+    for (const [id, it] of this.items) {
+      const tab = id === this.focusId ? 0 : -1;
+      if (it.tab !== tab) it.btn.tabIndex = it.tab = tab;
+    }
   }
 
   _details() {
     for (const el of this.root.querySelectorAll('.mg-detail')) el.remove();
     if (!this.focusId) return;
     const it = this.items.get(this.focusId);
-    const { nodes } = this.host.getScene();
-    const node = nodes.find(n => n.id === this.focusId);
+    const byId = new Map(this.host.getScene().nodes.map(n => [n.id, n])), node = byId.get(this.focusId);
     if (!it || !node) return;
     const drawer = this.opts.drawerId;
     for (const { id: otherId, edge } of (this.host.edgesOf ?? this.host.neighbours)(this.focusId)) {
-      const other = nodes.find(n => n.id === otherId);
+      const other = byId.get(otherId);
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'mg-detail mg-edge';
       b.dataset.edgeId = edge.id;
-      b.textContent = `Link: ${node.label} – ${other?.label ?? otherId}: ${this._describeEdge(edge, { anchor: other, node })}`;
+      b.textContent = `${this.s.link}: ${node.label} – ${other?.label ?? otherId}: ${this._describeEdge(edge, { anchor: other, node })}`;
       if (drawer) { b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', drawer); }
       it.li.appendChild(b);
     }
@@ -214,7 +264,7 @@ export class A11yMirror {
       b.className = 'mg-detail mg-chip';
       b.dataset.chipId = chip.id;
       const st = chip.status && chip.status !== 'open' ? ` (${chip.status})` : '';
-      b.textContent = chip.overflow ? `${chip.count} more spellings` : `Spelling: ${chip.label}${st}`;
+      b.textContent = chip.overflow ? this.s.spellings(chip.count) : `${this.s.spelling}: ${chip.label}${st}`;
       if (drawer) { b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', drawer); }
       it.li.appendChild(b);
     }
@@ -237,6 +287,13 @@ export class A11yMirror {
     }
   }
 
+  /** Enter, Space, or a click made by a screen reader, on one of the buttons. */
+  _press(b) {
+    if (b.classList.contains('mg-edge')) this.host.activateEdge(b.dataset.edgeId);
+    else if (b.classList.contains('mg-chip')) this.host.activateChip(this.focusId, b.dataset.chipId);
+    else if (b.classList.contains('mg-node')) this.host.recentre(b.dataset.id);
+  }
+
   _key(e) {
     const t = e.target;
     const isNode = t.classList?.contains('mg-node');
@@ -244,11 +301,15 @@ export class A11yMirror {
     const isChip = t.classList?.contains('mg-chip');
     if (!isNode && !isEdge && !isChip) return;
     const k = e.key;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && this.host.zoom) {
+      const dir = k === '+' || k === '=' ? 1 : k === '-' || k === '_' ? -1 : 0;
+      if (dir) { e.preventDefault(); this.host.zoom(dir); return; }
+      if (k === '0') { e.preventDefault(); this.host.fit(); return; }
+    }
     if (isEdge || isChip) {
       if (k === 'Enter' || k === ' ') {
         e.preventDefault();
-        if (isEdge) this.host.activateEdge(t.dataset.edgeId);
-        else this.host.activateChip(this.focusId, t.dataset.chipId);
+        this._press(t);
       } else if (k === 'Escape') {
         e.preventDefault();
         this.focusNode(this.focusId, { announce: false });
@@ -257,6 +318,14 @@ export class A11yMirror {
     }
     const id = t.dataset.id;
     const { centerId } = this.host.getScene();
+    if (k.startsWith('Arrow') && this.host.neighbourToward) {
+      const next = this.host.neighbourToward(id, k);
+      if (next !== undefined) {                     // undefined: not a spatial layout
+        e.preventDefault();
+        if (next != null) { this.anchorId = id; this.anchorStack = []; this.focusNode(next, { from: id }); }
+        return;
+      }
+    }
     const step = (dir) => {
       if (!this.anchorId) this.anchorId = centerId;
       let nbs = this.host.neighbours(this.anchorId);
@@ -272,7 +341,7 @@ export class A11yMirror {
         e.preventDefault();
         if (id === this.anchorId) { step(1); break; }
         const nbs = this.host.neighbours(id).filter(x => x.id !== this.anchorId);
-        if (!nbs.length) { this.announce(`${this._contextText(id)}; no further links`); break; }
+        if (!nbs.length) { this.announce(`${this._contextText(id)}; ${this.s.noFurther}`); break; }
         this.anchorStack.push(this.anchorId);
         this.anchorId = id;
         this.focusNode(nbs[0].id);
@@ -297,7 +366,7 @@ export class A11yMirror {
         break;
       case 'Enter': case ' ':
         e.preventDefault();
-        this.host.recentre(id);
+        this._press(t);
         break;
       case 'Escape':
         e.preventDefault();
@@ -306,6 +375,9 @@ export class A11yMirror {
       default: break;
     }
   }
+
+  /** Take back what was announced. */
+  silence() { clearTimeout(this._liveTimer); this.live.textContent = ''; }
 
   announce(text) {
     if (!text) return;
@@ -317,6 +389,8 @@ export class A11yMirror {
   destroy() {
     clearTimeout(this._liveTimer);
     this.root.removeEventListener('keydown', this._onKey);
+    this.root.removeEventListener('keyup', this._onKeyUp);
+    this.root.removeEventListener('click', this._onClick);
     this.root.removeEventListener('focusin', this._onFocusIn);
     this.root.removeEventListener('focusout', this._onFocusOut);
     this.root.remove();

@@ -1,3 +1,5 @@
+import { NAMES, GENEALOGY, ESTATE } from './presets.js';
+
 const MONDONOMO = {
   background:   '#020f20',
   ringStroke:   '#02b9b9',
@@ -102,7 +104,7 @@ const EDITORIAL_LIGHT = {
   // Node surfaces & text (light-on-light)
   nodeFill:     '#ffffff',
   nodeLabel:    '#22202b',                 // ink
-  nodeSubLabel: 'rgba(34,32,43,0.45)',     // muted metadata
+  nodeSubLabel: 'rgba(34,32,43,0.66)',     // muted metadata, still 4.5:1 on white
   shadow:       'rgba(30,30,45,0.12)',     // soft drop shadow for depth
   badgeBacking: '#ffffff',
   badgeBorder:  'rgba(20,20,30,0.14)',
@@ -188,7 +190,11 @@ const EDITORIAL_LIGHT = {
   qualityOpacity: [1.0, 0.85, 0.65, 0.45],
 };
 
-const PRESETS = { mondonomo: MONDONOMO, editorialLight: EDITORIAL_LIGHT };
+// The first two have one fixed look; the rest come as a light and a dark mode.
+const PRESETS = {
+  mondonomo: MONDONOMO, editorialLight: EDITORIAL_LIGHT,
+  names: NAMES, genealogy: GENEALOGY, estate: ESTATE,
+};
 
 function deepMerge(base, override) {
   const result = { ...base };
@@ -204,15 +210,28 @@ function deepMerge(base, override) {
   return result;
 }
 
-export function resolveTheme(input) {
-  if (input == null) return structuredClone(MONDONOMO);
-  if (typeof input === 'string') return structuredClone(PRESETS[input] ?? MONDONOMO);
-  // Object input deep-merges onto the dark base (legacy behaviour preserved).
-  return deepMerge(structuredClone(MONDONOMO), input);
+/**
+ * A full theme object from a preset name or a partial theme.
+ * @param {string|object|null} [input]  'names' | 'genealogy' | 'estate' | 'editorialLight' | 'mondonomo',
+ *   or overrides, merged onto `input.base` (default 'mondonomo')
+ * @param {'light'|'dark'} [scheme]  which mode of a two-mode preset
+ */
+export function resolveTheme(input, scheme = 'light') {
+  const name = typeof input === 'string' ? input : input?.base;
+  const preset = PRESETS[name] ?? MONDONOMO;
+  const base = structuredClone(preset.light ? preset[scheme === 'dark' ? 'dark' : 'light'] : preset);
+  if (input == null || typeof input === 'string') return base;
+  const { base: _, ...over } = input;
+  return deepMerge(base, over);
 }
 
 export function langColor(theme, lang) {
   return theme.langColors[lang] ?? '#64748b';
+}
+
+/** Colour of a node type (card icon, stripe and share bar). */
+export function typeColor(theme, type) {
+  return theme.typeColors?.[type] ?? theme.accent ?? theme.centerGlow;
 }
 
 /** Deep-merge `override` onto `theme` (returns a new object). */
@@ -235,9 +254,13 @@ export function tokenSlug(key) {
  *   --mg-hull --mg-hull-alpha --mg-fade-alpha
  *   --mg-edge (default edge colour)  --mg-edge-<family>  (e.g. --mg-edge-f2)
  *   --mg-lang-<lang>  --mg-gender-m / -f / -u
+ *   --mg-title-font (names on cards)  --mg-link (tree connectors)  --mg-path (way to the centre)
+ *   --mg-card-line  --mg-main-fill --mg-main-ink --mg-main-ring (the centre card of a tree)
+ *   --mg-hero-fill --mg-hero-ink (the centre disc of a name graph, the centre parcel)
+ *   --mg-danger (charges)  --mg-type-<type>  (e.g. --mg-type-parcel)
  *
  * @param {(name:string)=>string} getVar  e.g. n => getComputedStyle(el).getPropertyValue(n)
- * @param {{families?:Iterable<string>, langs?:Iterable<string>}} [keys]
+ * @param {{families?:Iterable<string>, langs?:Iterable<string>, types?:Iterable<string>}} [keys]
  * @returns {object} partial theme
  */
 export function readThemeTokens(getVar, keys = {}) {
@@ -272,6 +295,30 @@ export function readThemeTokens(getVar, keys = {}) {
   set('hullColor', '--mg-hull');
   num('hullAlpha', '--mg-hull-alpha');
   num('fadeAlpha', '--mg-fade-alpha');
+  set('titleFont', '--mg-title-font');
+  set('path', '--mg-path');
+  set('danger', '--mg-danger');
+  set('centerFill', '--mg-hero-fill');
+  set('centerInk', '--mg-hero-ink');
+  set('centerSub', '--mg-hero-ink');
+  const link = v('--mg-link');
+  if (link) {
+    t.link = { stroke: link };
+    t.edgeTypes = Object.fromEntries(['parent', 'spouse', 'partner', 'owns'].map(k => [k, { stroke: link }]));
+  }
+  if (t.danger) t.edgeTypes = { ...t.edgeTypes, lien: { stroke: t.danger }, charge: { stroke: t.danger } };
+
+  const card = {};
+  for (const [prop, name] of [['line', 'card-line'], ['mainFill', 'main-fill'], ['mainInk', 'main-ink'], ['mainMuted', 'main-ink'],
+    ['mainRing', 'main-ring'], ['heroFill', 'hero-fill'], ['heroInk', 'hero-ink'], ['heroMuted', 'hero-ink']]) {
+    const c = v(`--mg-${name}`);
+    if (c) card[prop] = c;
+  }
+  if (Object.keys(card).length) t.card = card;
+
+  const types = {};
+  for (const k of keys.types ?? []) { const c = v(`--mg-type-${tokenSlug(k)}`); if (c) types[k] = c; }
+  if (Object.keys(types).length) t.typeColors = types;
 
   const fams = {};
   const def = v('--mg-edge');

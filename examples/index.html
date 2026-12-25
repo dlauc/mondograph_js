@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en" data-look="names">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>mondograph examples</title>
+<link rel="icon" href="data:,">
+<script src="shared/scheme.js"></script>
+<link rel="stylesheet" href="shared/demo.css">
+<style>
+  body { display: block; height: auto; overflow: auto; max-width: 760px; margin: 0 auto; padding: 32px 20px 48px; }
+  h1 { font-size: 26px; margin: 0; }
+  h2 { font-size: 17px; margin: 36px 0 4px; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { border-bottom: 1px solid var(--line); }
+  li a { display: block; padding: 14px 0; color: inherit; text-decoration: none; }
+  li strong { display: block; font-size: 17px; color: var(--accent); }
+  li a:hover strong { text-decoration: underline; }
+  li span { color: var(--muted); }
+</style>
+</head>
+<body>
+<h1>mondograph examples</h1>
+<p>One library, three looks. All data here is made up or only illustrative.</p>
+<h2>What it is for</h2>
+<ul>
+  <li><a href="names/"><strong>Names</strong><span>How names are related across languages: the family of a name, its lineage, and the way between two names.</span></a></li>
+  <li><a href="genealogy/"><strong>Family tree</strong><span>Couples, several marriages, branches that open in place. Takes the same data as family-chart.</span></a></li>
+  <li><a href="estate/"><strong>Parcel and owners</strong><span>A parcel, its co-owners with their shares, charges, and what else they hold. In Croatian and English.</span></a></li>
+</ul>
+<h2>For developers</h2>
+<ul>
+  <li><a href="family/"><strong>Every option for names</strong><span>Layouts, filters, spellings, saving as SVG and PNG, with mondograph’s plain theme.</span></a></li>
+  <li><a href="world/"><strong>Name on a world of cards</strong><span>Images and flags as nodes.</span></a></li>
+  <li><a href="bench/?manual"><strong>Benchmark</strong><span>Frame times for 400 nodes and 800 edges. Run it with <code>npm run bench</code>.</span></a></li>
+</ul>
+</body>
+</html>

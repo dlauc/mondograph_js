@@ -1,5 +1,5 @@
 // Tiny static server for the examples: `node examples/serve.mjs [port]`
-// then open http://localhost:8017/examples/family/  (or /examples/bench/).
+// then open http://localhost:8017/examples/
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname, normalize, dirname } from 'node:path';
@@ -28,5 +28,5 @@ export function serve(port = 8017) {
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const port = Number(process.argv[2] ?? 8017);
-  serve(port).then(() => console.log(`http://127.0.0.1:${port}/examples/family/`));
+  serve(port).then(() => console.log(`http://127.0.0.1:${port}/examples/`));
 }

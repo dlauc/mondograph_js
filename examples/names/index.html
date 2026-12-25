@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en" data-look="names">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>How names are related · mondograph</title>
+<link rel="icon" href="data:,">
+<script src="../shared/scheme.js"></script>
+<link rel="stylesheet" href="../shared/demo.css">
+</head>
+<body>
+<div class="top">
+  <header class="by-picker">
+    <h1><span><span id="who">Radovan</span> and its relatives</span> <small>Sample data. Pick a name to see how the two are related.</small></h1>
+    <select id="name" aria-label="Name in the middle"></select>
+    <select id="other" aria-label="Compare with"></select>
+    <div class="group">
+      <div class="tabs" id="view" role="group" aria-label="View">
+        <button type="button" data-view="family">Family</button><button type="button" data-view="lineage">Lineage</button><button type="button" data-view="list">List</button>
+      </div>
+      <button type="button" class="icon" id="scheme" aria-label="Dark mode" title="Dark mode"></button>
+    </div>
+  </header>
+  <div class="legend" id="relations" role="group" aria-label="Relations shown"></div>
+</div>
+<main>
+  <div id="graph"></div>
+  <div id="list" tabindex="0" hidden></div>
+  <aside class="panel" id="panel" aria-label="Details"></aside>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>

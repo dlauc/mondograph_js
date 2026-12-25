@@ -15,6 +15,9 @@ const shared = {
 // ES module (bundlers, <script type="module">)
 await esbuild.build({ ...shared, format: 'esm', outfile: 'dist/mondograph.esm.js' });
 
+// The same, minified: for pages that load the library directly, without a bundler.
+await esbuild.build({ ...shared, format: 'esm', minify: true, sourcemap: false, outfile: 'dist/mondograph.min.js' });
+
 // UMD: CommonJS require(), AMD define(), or a browser global `MondoGraphLib`
 // (also exposed as `ThinkGraphLib` for pages written against 0.1).
 await esbuild.build({
