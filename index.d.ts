@@ -1,4 +1,4 @@
-// Type declarations for mondograph 0.3.0 (hand-written; keep in step with src/).
+// Type declarations for mondograph 0.3.1 (hand-written; keep in step with src/).
 
 // ── Data schemas ────────────────────────────────────────────────────────────
 
@@ -140,13 +140,14 @@ export interface GraphEdge {
   [key: string]: unknown;
 }
 
+/** Shown as an area behind its members. Nodes that are not members stay outside it: in a bay or a clearing, or between two areas. */
 export interface GraphGroup {
   id: string;
   members: string[];
   label?: string;
-  /** Hull colour (default theme.hullColor / --mg-hull). */
+  /** Colour of the area (default theme.hullColor / --mg-hull). */
   color?: string;
-  /** Hull padding around member discs, px (default 12). */
+  /** Space round the members, px (default 12). */
   padding?: number;
 }
 
@@ -362,7 +363,7 @@ export interface PerfOptions {
   chipMinScale?: number;
   /** Up to this many nodes a disc grows into a pill to fit its name. Default 400. */
   widenMaxNodes?: number;
-  /** Hulls are recomputed only when a member moves this far (px). Default 4. */
+  /** @deprecated Not used since 0.3.1. */
   hullQuantum?: number;
   /** Above this node count the resting float of the 0.2 themes is off. Default 80. */
   floatMaxNodes?: number;
@@ -379,8 +380,8 @@ export interface PerfOptions {
   /** Scenes that draw faster than this (ms) are not worth a layer. Default 2. */
   layerMinMs?: number;
   /**
-   * While a scene larger than lodMinNodes animates: no chips, sub-labels or edge marks, dashes solid, and
-   * lines one device pixel wide if the device falls behind. Default true.
+   * While a scene larger than lodMinNodes animates: no areas behind groups, chips, sub-labels or edge marks,
+   * dashes solid, and lines one device pixel wide if the device falls behind. Default true.
    */
   motionLOD?: boolean;
   lodMinNodes?: number;

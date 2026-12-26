@@ -154,6 +154,9 @@ chip  = { id, label, assertionId?, status? }
 group = { id, members: string[], label?, color?, padding? }
 ```
 
+A group is an area behind its members. Nodes that are not members stay outside
+it: the area bends round them, leaves a clearing, or comes in several parts.
+
 On cards, `type` picks the icon and the colour: `parcel`, `building`, `unit`,
 `person`, `company`, `bank`, `institution`, `municipality`, `state`. How
 much of `years`, `sub` and `note` stands on a card depends on its size; the
@@ -360,10 +363,10 @@ panned or zoomed, a finished picture of it is moved, and only the overlays
 
 The gate is 400 nodes, 800 edges, labels, hulls, chips, edge hit-testing and
 the DOM mirror, all at once (`examples/bench/`). While a scene of more than 150
-nodes animates, chips, sub-labels and edge marks are skipped, dashes are drawn
-solid, and lines are hairlines on a device that falls behind. Below zoom 0.6,
-cards show only the name, in large letters, and chips are dropped; below 0.5
-labels are. These thresholds are in the `perf` option.
+nodes animates, areas, chips, sub-labels and edge marks are skipped, dashes are
+drawn solid, and lines are hairlines on a device that falls behind. Below zoom
+0.6, cards show only the name, in large letters, and chips are dropped; below
+0.5 labels are. These thresholds are in the `perf` option.
 
 ```bash
 npm i -D playwright

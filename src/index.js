@@ -15,7 +15,6 @@ import { normalizeEdges, normalizeNodes } from './graphutil.js';
 import { jitter } from './hash.js';
 import { A11yMirror } from './a11y.js';
 import { sceneToSVG } from './svg.js';
-import { hullPolygon, hullLabelSpot, outlineCircles } from './hulls.js';
 import { fitTo, clampPan } from './view.js';
 import { arrowMoves, ARROWS } from './arrows.js';
 import { resolveStrings } from './strings.js';
@@ -37,7 +36,7 @@ export { hashString, jitter } from './hash.js';
 export { visualRadius } from './renderer.js';
 export { LOCALES } from './strings.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.3.1';
 
 const EDGE_TOL_MOUSE = 6;
 const EDGE_TOL_TOUCH = 14;
@@ -756,20 +755,9 @@ export class MondoGraph {
     if (!labels || !res.sectors) return;
     const r = this._renderer, textOf = typeof labels === 'function' ? labels : (f) => labels[f];
     r.captions = placeCaptions(res.sectors, this._targets, shapes, {
-      taken: this._groupLabelSpots(), cx: W / 2, cy: H / 2, sx: stretch.x, sy: stretch.y, familyOf: (id) => res.family.get(id),
+      cx: W / 2, cy: H / 2, sx: stretch.x, sy: stretch.y, familyOf: (id) => res.family.get(id),
       text: (f) => { const t = textOf(f); return t ? { t: String(t), w: r.measure(String(t), `700 11.5px ${this._theme.font}`) } : null; },
     });
-  }
-
-  /** Where the names of the groups will stand once the nodes have arrived. */
-  _groupLabelSpots() {
-    const r = this._renderer, out = [];
-    for (const g of this._scene.groups) {
-      if (!g.label) continue;
-      const circles = g.members.filter(id => this._sceneNodeById.has(id) && this._targets.has(id)).flatMap(id => outlineCircles({ ...this._targets.get(id), ...pickBox(r.lookOf(this._sceneNodeById.get(id))) }));
-      if (circles.length) out.push({ ...hullLabelSpot(hullPolygon(circles, g.padding ?? 12), r.measure(String(g.label), `600 11px ${this._theme.font}`)), hh: 7, rr: 0 });
-    }
-    return out;
   }
 
   _buildScene(graph) {
@@ -1643,8 +1631,6 @@ export class MondoGraph {
     for (const [type, fn, o] of this._bound) this._renderer.canvas.removeEventListener(type, fn, o);
   }
 }
-
-const pickBox = ({ hw, hh, rr }) => ({ hw, hh, rr });
 
 function percentFormat(locale) {
   try {

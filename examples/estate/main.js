@@ -7,14 +7,14 @@ import { CENTRE, parcels, owners, shares, banks, charges, heirs } from './data.j
 const TEXT = {
   hr: {
     parcel: 'Čestica', owner: 'Vlasnik', person: 'Osoba', company: 'Tvrtka', institution: 'Javno tijelo', late: 'umro', charge: 'Hipoteka', bank: 'Banka',
-    title: (x) => (x.number ? `Čestica ${x.number}` : x.name), sub: 'Izmišljeni podaci. Odaberite karticu za pojedinosti, „+2” za ostalo.',
+    title: (x) => (x.number ? `Čestica ${x.number}` : x.name), made: 'Izmišljeni podaci.', sub: 'Odaberite karticu za pojedinosti, „+2” za ostalo.',
     graph: 'Graf', list: 'Popis', dark: 'Tamni prikaz', pick: 'U središtu', details: 'Pojedinosti', close: 'Zatvori',
     legend: { parcel: 'čestica', person: 'osoba', company: 'tvrtka ili javno tijelo', charge: 'teret' }, heirs: 'Mogući nasljednici (neprovjereno)',
     coowners: 'Suvlasnici', holds: 'Vlasništvo', burdens: 'Tereti', leads: 'Mogući nasljednici', heir: 'moguće nasljedstvo', lead: 'Trag, a ne podatak iz zemljišne knjige.', centre: (x) => `Prikaži u središtu: ${x}`, share: 'Udio', also: 'Druge čestice', note: 'Napomena',
   },
   en: {
     parcel: 'Parcel', owner: 'Owner', person: 'Person', company: 'Company', institution: 'Public body', late: 'deceased', charge: 'Mortgage', bank: 'Bank',
-    title: (x) => (x.number ? `Parcel ${x.number}` : x.name), sub: 'Made-up data. Pick a card for details, “+2” for the rest.',
+    title: (x) => (x.number ? `Parcel ${x.number}` : x.name), made: 'Made-up data.', sub: 'Pick a card for details, “+2” for the rest.',
     graph: 'Graph', list: 'List', dark: 'Dark mode', pick: 'In the middle', details: 'Details', close: 'Close',
     legend: { parcel: 'parcel', person: 'person', company: 'company or public body', charge: 'charge' }, heirs: 'Possible heirs (unverified)',
     coowners: 'Co-owners', holds: 'Holds', burdens: 'Charges', leads: 'Possible heirs', heir: 'possible heir', lead: 'A lead, not an entry in the land register.', centre: (x) => `Put ${x} in the middle`, share: 'Share', also: 'Other parcels', note: 'Note',
@@ -87,6 +87,7 @@ function describePage() {
   const c = all.get(centre), l = t();
   document.documentElement.lang = lang;
   $('#who').textContent = l.title(c);
+  $('#made').textContent = $('#graph').dataset.made = l.made;
   $('#sub').textContent = l.sub;
   $('#centre').innerHTML = [[l.parcel, parcels], [l.owner, owners], [l.bank, banks], ...(showHeirs ? [[l.leads, heirs]] : [])].map(([head, list]) => `<optgroup label="${head}">${list.map((x) =>
     `<option value="${x.id}"${x.id === centre ? ' selected' : ''}>${esc(l.title(x))}</option>`).join('')}</optgroup>`).join('');

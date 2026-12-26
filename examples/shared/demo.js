@@ -59,7 +59,7 @@ export function detailsPanel(el, { graph, closeLabel = 'Close', onClose }) {
       if (p && p.x > 0 && p.x < w && p.y > 0 && p.y < h && el.classList.contains('open')) g.reveal(g.selectedNode.id, this.inset());
     },
     /** In full screen there is only the graph: the details go along. */
-    fullscreen(on) { $(on ? '#graph' : 'main').append(el); this.keepInSight(); },
+    fullscreen(on) { $('#graph').classList.toggle('full', on); $(on ? '#graph' : 'main').append(el); this.keepInSight(); },
   };
 }
 

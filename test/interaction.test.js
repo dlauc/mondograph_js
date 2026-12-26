@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { pointSegmentDistance, hitTestEdges, computeEdgeGeometry, resolveEdgeStyle } from '../src/edges.js';
 import { layoutChips, hitTestChips } from '../src/chips.js';
 import { placeLabels, truncateToWidth } from '../src/labels.js';
-import { convexHull, hullPolygon } from '../src/hulls.js';
+import { convexHull, hullPolygon, outlineCircles, groupAreas, inside, roundCorners, curveD, hullLabelSpot } from '../src/hulls.js';
+import { gapBetween } from '../src/shapes.js';
 import { readThemeTokens, resolveTheme } from '../src/theme.js';
 import { sceneToSVG } from '../src/svg.js';
 
@@ -144,6 +145,97 @@ test('convexHull / hullPolygon: hull contains every padded circle', () => {
   assert.ok(!inside(50, -40));
 });
 
+/** Points on an outline, and its middle. */
+const rim = (o) => [[o.x, o.y], ...Array.from({ length: 32 }, (_, i) => { const c = Math.cos(i / 16 * Math.PI), s = Math.sin(i / 16 * Math.PI); return [o.x + Math.sign(Math.round(c * 1e6)) * (o.hw - o.rr) + c * o.rr, o.y + Math.sign(Math.round(s * 1e6)) * (o.hh - o.rr) + s * o.rr]; })];
+/** An area's lines as they are drawn, with the curves at their corners. */
+const drawn = (a) => a.rings.map(r => roundCorners(r).flatMap(([s, p, e]) => [0, 0.25, 0.5, 0.75, 1].map(t => [0, 1].map(k => (1 - t) ** 2 * s[k] + 2 * t * (1 - t) * p[k] + t * t * e[k]))));
+const shaded = (lines, [x, y]) => lines.filter(r => inside(r, x, y)).length % 2 === 1;
+/** Nobody but the members is shaded, not even in part; each member is, by one area. */
+function checkAreas(own, others, areas, say = '') {
+  const lines = areas.map(drawn);
+  for (const o of own) assert.ok(!rim(o).some(p => lines.filter(l => shaded(l, p)).length > 1), `${say}: ${o.id ?? `${o.x}, ${o.y}`} is shaded twice`);
+  for (const o of others) assert.ok(!rim(o).some(p => lines.some(l => shaded(l, p))), `${say}: ${o.id ?? `${o.x}, ${o.y}`} is not in the group`);
+  for (const o of own) assert.equal(lines.filter(l => rim(o).every(p => shaded(l, p))).length, 1, `${say}: ${o.id ?? `${o.x}, ${o.y}`} is`);
+  assert.deepEqual(new Set(areas.flatMap(a => a.own)), new Set(own));
+}
+const pill = (x, y, hw = 40, hh = 16) => ({ x, y, hw, hh, rr: hh });
+
+test('groupAreas: the plain hull where nobody else stands among the members', () => {
+  const own = [pill(0, 0), pill(200, 20), pill(90, 150)], [area, more] = groupAreas(own, [pill(300, 200), pill(-120, 0)]);
+  assert.equal(more, undefined);
+  assert.deepEqual(area, { own, rings: [hullPolygon(own.flatMap(outlineCircles), 12)] });
+  assert.deepEqual(groupAreas([], [pill(0, 0)]), []);
+});
+
+test('groupAreas: others stand in a clearing or a bay, or keep the members apart', () => {
+  const ring = Array.from({ length: 8 }, (_, i) => pill(300 + 220 * Math.cos(i * Math.PI / 4), 300 + 220 * Math.sin(i * Math.PI / 4)));
+  const middle = groupAreas(ring, [pill(300, 300)]);
+  assert.deepEqual(middle.map(a => a.rings.length), [2], 'one area with a clearing'); checkAreas(ring, [pill(300, 300)], middle, 'middle');
+  const side = groupAreas(ring, [pill(300, 95)]);
+  assert.equal(side.length, 1); checkAreas(ring.filter(o => gapBetween(o, pill(300, 95)) > 0), [pill(300, 95)], groupAreas(ring.filter(o => gapBetween(o, pill(300, 95)) > 0), [pill(300, 95)]), 'side');
+  const row = [pill(0, 0), pill(100, 0), pill(400, 0)], wall = [pill(250, -40, 30, 30), pill(250, 30, 30, 30)], split = groupAreas(row, wall);
+  assert.deepEqual(split.map(a => a.own.map(o => o.x)), [[0, 100], [400]], 'the larger first'); checkAreas(row, wall, split, 'apart');
+});
+
+test('groupAreas: the area of some members keeps clear of the others in the group', () => {
+  const card = (x, y) => ({ x, y, hw: 93, hh: 33, rr: 6 });          // rows of cards, 6 px apart
+  const own = [card(1356, 0), card(0, 148), card(616, 222), card(1001, 222), card(811, 296), card(1195, 296)], others = [card(585, 74), card(577, 148), card(424, 222), card(808, 222), card(618, 296), card(1003, 296)];
+  const areas = groupAreas(own, others);
+  assert.deepEqual(areas.map(a => a.own.length), [4, 1, 1]);
+  checkAreas(own, others, areas, 'cards');
+});
+
+test('groupAreas: right in any arrangement', () => {
+  let seed = 4711; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  let cut = 0;
+  for (let n = 0; n < 160; n++) {
+    const all = [], gap = n % 4 ? 8 : 16, want = 4 + rnd() * 50;
+    for (let k = 0; k < 400 && all.length < want; k++) { const hh = 7 + rnd() * 22, o = pill(rnd() * 900, rnd() * 700, hh + (rnd() < 0.3 ? 0 : rnd() * 80), hh); if (all.every(q => gapBetween(o, q) >= gap)) all.push(o); }
+    const at = pill(rnd() * 900, rnd() * 700), list = n % 2 ? all : all.sort((a, b) => gapBetween(a, at) - gapBetween(b, at)), k = 1 + Math.floor(rnd() * all.length);
+    const areas = groupAreas(list.slice(0, k), list.slice(k), n % 5 ? 12 : 30);
+    checkAreas(list.slice(0, k), list.slice(k), areas, `arrangement ${n}`);
+    if (areas.length > 1 || areas[0].rings.length > 1) cut++;
+  }
+  assert.ok(cut > 50, `${cut} of them had somebody in the way`);
+});
+
+test('groupAreas: names that touch or lie on top of each other do no harm', () => {
+  const own = [pill(0, 0), pill(60, 10), pill(300, 0)];
+  for (const others of [[pill(0, 0)], [pill(150, 0, 90, 16)], [pill(5, 5, 200, 100)], own]) for (const a of groupAreas(own, others)) assert.ok(a.own.length && a.rings[0].length > 2);
+  assert.equal(groupAreas([{ x: 0, y: 0, hw: 3, hh: 3, rr: 3 }], [{ x: 9, y: 0, hw: 3, hh: 3, rr: 3 }]).length, 1, 'a dot next to a dot');
+});
+
+test('groupAreas: very large and very wide scenes do not take for ever', () => {
+  const crowd = Array.from({ length: 3000 }, (_, i) => pill((i % 60) * 110, Math.floor(i / 60) * 60)), own = crowd.filter((_, i) => i % 7 === 0), others = crowd.filter((_, i) => i % 7);
+  const ends = [pill(0, 0), pill(400000, 0)], between = [pill(200000, 0)], t0 = performance.now();
+  const areas = groupAreas(own, others), wide = groupAreas(ends, between), far = groupAreas([pill(0, 0), pill(3e6, 3e6)], [pill(1.5e6, 1.5e6)]), ms = performance.now() - t0;
+  assert.ok(ms < 3000, `${ms} ms`);
+  checkAreas(ends, between, wide, 'wide');
+  assert.ok(far.length <= 2);
+  assert.equal(areas.flatMap(a => a.own).length, own.length);
+  for (const a of areas.slice(0, 40)) checkAreas(a.own, others.filter(o => a.own.some(m => Math.abs(o.x - m.x) < 200 && Math.abs(o.y - m.y) < 150)), [a], 'crowd');
+});
+
+test('the corners of an area are rounded off within 12 px of them', () => {
+  const box = [[0, 0], [400, 0], [400, 10], [0, 300]], c = roundCorners(box);
+  assert.deepEqual(c[0], [[0, 12], [0, 0], [12, 0]]);
+  assert.deepEqual(c[1][2], [400, 5], 'half-way along a short side');
+  assert.equal(curveD(c.slice(0, 2)), 'M0 12Q0 0 12 0L388 0Q400 0 400 5Z');
+  assert.deepEqual(roundCorners([[0, 0], [1, 1]]), []);
+});
+
+test('hullLabelSpot: the best free place, then the highest', () => {
+  const box = [[0, 0], [100, 0], [100, 50], [0, 50]], above = { x: 50, y: -10, hw: 90, hh: 12 };
+  assert.ok(hullLabelSpot(box, 30).y < 0);
+  assert.ok(hullLabelSpot(box, 30, [above]).y > 0, 'something is in the way');
+  assert.ok(hullLabelSpot(box, 30, [], ({ y }) => (y > 20 ? 0 : 1)).y > 20);
+  assert.ok(hullLabelSpot(box, 30, [], ({ y }) => (y > 20 ? 2 : 1)).y < 0, 'none is good: the least bad one');
+  assert.ok(hullLabelSpot(box, 30, [], () => Infinity).y < 0, 'none will do: at the top, whatever is there');
+  assert.equal(hullLabelSpot(box, 30, [], () => Infinity, false), null, 'or none at all');
+  const wide = [[0, 0], [400, 0], [400, 50], [0, 50]], ends = [0, 400].map(x => ({ x, y: 0, hw: 60, hh: 90 }));
+  assert.ok(hullLabelSpot(wide, 30, ends).y < 0, 'also half-way along a long side');
+});
+
 // ── Theme tokens ───────────────────────────────────────────────────────────
 test('readThemeTokens: maps --mg-* properties and skips unset ones', () => {
   const vars = { '--mg-background': ' #111 ', '--mg-accent': '#0af', '--mg-edge-f2': 'red', '--mg-hull-alpha': '0.2', '--mg-lang-hrv': '#123' };
@@ -168,6 +260,7 @@ test('sceneToSVG: emits hulls, edges (dash, arrow, ?), nodes, chips; escapes tex
   });
   assert.match(svg, /^<svg xmlns="http:\/\/www.w3.org\/2000\/svg"/);
   assert.match(svg, /stroke-dasharray="6 4"/);
+  assert.match(svg, /<path d="M0 0Q1 1 2 2Z"[^>]* fill-rule="evenodd"/, 'clearings in an area stay clear');
   assert.match(svg, /<polygon /);
   assert.match(svg, />\?<\/text>/);
   assert.match(svg, /A &amp; B/);

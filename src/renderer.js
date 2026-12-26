@@ -8,7 +8,7 @@ import { paintOps } from './ops.js';
 import { outlinePath } from './shapes.js';
 import { routeGeometry, tracePath, pathD } from './routes.js';
 import { layoutChips, drawChip, drawChipBatch, CHIP_FONT_PX } from './chips.js';
-import { hullPolygon, outlineCircles, traceSmooth, smoothPathD, hullLabelSpot } from './hulls.js';
+import { groupAreas, inside, convexHull, roundCorners, traceCurve, curveD, hullLabelSpot } from './hulls.js';
 import { mixView } from './view.js';
 import { onAsset } from './assets.js';
 
@@ -20,13 +20,12 @@ export const DEFAULT_PERF = {
   cardMinScale:    0.6,   // below this zoom, cards show just the name, in large letters
   chipMinScale:    0.6,   // below this zoom, chips are not drawn
   widenMaxNodes:   400,   // up to this many nodes, a disc grows into a pill to fit its name
-  hullQuantum:     4,     // while names move, hull outlines are recomputed only when members get this far (px)
   floatMaxNodes:   80,    // the theme's resting float is switched off above this many nodes
   floatMs:         4000,  // and it fades out after this long; then nothing is redrawn until something happens
   layerCache:      true,  // when nothing moves, the scene is drawn once to an offscreen layer and blitted
   layerMaxPixels:  3,     // layer budget, in multiples of the on-screen canvas area
   layerMinMs:      2,     // scenes that draw faster than this are not worth a layer
-  motionLOD:       true,  // while a large scene animates: no chips, sub-labels or edge marks, dashes drawn solid
+  motionLOD:       true,  // while a large scene animates: no chips, sub-labels, edge marks or areas behind groups, dashes drawn solid
   lodMinNodes:     150,
 };
 
@@ -36,6 +35,8 @@ const clock = () => (typeof performance !== 'undefined' ? performance.now() : Da
 const BESIDE = 20;      // room beside a node for its shadow, rings and flags
 /** How far a node's picture reaches to either side of its centre, with a name below or beside it. */
 const sideOf = (look, lp) => BESIDE + Math.max(look.hw, look.foot ? look.foot.w / 2 : 0, lp?.box && !lp.inside ? Math.abs(lp.dx) + (lp.box.x1 - lp.box.x0) / 2 : 0);
+/** Whether a node belongs to a group: if the page lists it, a "+3" if all three do, a card shown again if its first one does. A button is nobody (null). */
+const belongs = (n, set) => set.has(n.id) || (n.type !== 'stub' ? false : n.toggle === 'also' ? set.has(n.of) : n.toggle ? null : !!n.members?.length && n.members.every(id => set.has(id)));
 const hits = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 
 export class Renderer {
@@ -107,7 +108,7 @@ export class Renderer {
     this._pairs      = null;    // pairEdges() of the scene
     this._looks      = new Map();
     this._chipCache  = new Map();
-    this._hullCache  = new Map();
+    this._areas      = null;   // { key, groups, captions, labels, of: Map(group id → [{ own, rings, curves, at }]), todo: groups not done yet }
     this._measureCache = new Map();
     this._measure    = (t, f) => this.measure(t, f);
     this._dirty      = true;
@@ -535,7 +536,7 @@ export class Renderer {
   _drawBase(ctx, clip, lod = false) {
     if (this.showRings) this._drawRings(ctx);
     this._drawAura(ctx);
-    this._drawHulls(ctx);
+    if (!lod) this._drawHulls(ctx); else if (this.groups?.length) this._groupAreas(1);       // ready by the time the scene rests
     this._drawLinks(ctx);
     const seen = (g) => {
       if (g.pts) {
@@ -724,39 +725,81 @@ export class Renderer {
     ctx.restore();
   }
 
-  /** Hull polygons for the current frame. In motion one is kept while its members stay within hullQuantum px; at rest it fits them exactly. */
+  /** The areas behind groups. They stand where the members come to rest, and fade in as those arrive. */
   hullShapes() {
     const out = [];
-    const q = this._movingNow ? this.perf.hullQuantum : 0.1;
-    const keep = new Set();
+    let areas = null;
     for (const g of this.groups || []) {
-      const circles = [];
-      let sig = '';
-      let alpha = 0;
+      let alpha = 0, far = 0;
       for (const id of g.members || []) {
-        const o = this.nodeState.get(id);
-        if (!o || o.opacity < 0.05) continue;
-        circles.push(...outlineCircles(o));
-        sig += id + ':' + Math.round(o.x / q) + ',' + Math.round(o.y / q) + ',' + Math.round(o.hw) + ';';
+        const o = this.nodeState.get(id), s = this.springNodes.get(id);
+        if (!o || !s || Math.max(o.opacity, s.targetOpacity) < 0.05) continue;
         alpha = Math.max(alpha, o.opacity);
+        // how far it still swings: whoever only passes through its place has not arrived
+        far = Math.max(far, Math.hypot(s.x - s.targetX, 3 * s.vx), Math.hypot(s.y - s.targetY, 3 * s.vy));
       }
-      if (!circles.length) continue;
-      keep.add(g.id);
-      let c = this._hullCache.get(g.id);
-      if (!c || c.sig !== sig) {
-        const poly = hullPolygon(circles, g.padding ?? 12);
-        c = { sig, poly, at: null };
-        this._hullCache.set(g.id, c);
-      }
-      if (g.label && (!c.at || c.captions !== this.captions)) {
-        c.captions = this.captions;
-        const taken = [...this.captions, ...[...this.nodeState.values()].map(o => ({ x: o.x, y: o.y, hw: o.hw, hh: o.hh })), ...out.filter(h => h.at).map(h => ({ ...h.at, hh: 7 }))];
-        c.at = hullLabelSpot(c.poly, this.measure(String(g.label), `600 11px ${this.theme.font}`), taken);
-      }
-      out.push({ group: g, poly: c.poly, at: c.at, alpha });
+      alpha *= Math.max(0, Math.min(1, (40 - far) / 32));             // the resting float stays within 8 px
+      if (alpha < 0.01) continue;
+      areas ??= this._groupAreas();
+      for (const a of areas.get(g.id) ?? []) out.push({ group: g, ...a, alpha });
     }
-    for (const id of this._hullCache.keys()) if (!keep.has(id)) this._hullCache.delete(id);
     return out;
+  }
+
+  /**
+   * The areas of each group and the places of their labels; kept until a node, a name or a heading stands elsewhere.
+   * With `steps`, only that many groups at a time, and null until the last one is done.
+   */
+  _groupAreas(steps = Infinity) {
+    const nodes = [];
+    let key = String(this.looksVersion);
+    for (const n of this.nodes) {
+      const s = this.springNodes.get(n.id);
+      if (!s || s.targetOpacity * (this.nodeAlpha ? this.nodeAlpha(n.id) : 1) < 0.05) continue;
+      nodes.push({ n, x: s.targetX, y: s.targetY });
+      key += `;${n.id},${Math.round(s.targetX * 4)},${Math.round(s.targetY * 4)}`;
+    }
+    const state = { key, groups: this.groups, captions: this.captions, labels: this.labelPlacement };
+    if (Object.keys(state).some(k => state[k] !== this._areas?.[k])) this._areas = { ...state, of: new Map(), todo: [...this.groups] };
+    const { of, todo } = this._areas;
+    if (!todo) return of;
+    // What belongs to a node: its outline, a name below or beside it, and other spellings that always show.
+    for (const q of nodes) {
+      const { n, x, y } = q, k = this.lookOf(n), lp = this.labelPlacement.get(n.id);
+      const add = (x0, y0, x1, y1) => q.boxes.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, rr: 0 });
+      q.boxes = [{ x, y, hw: k.hw, hh: k.hh, rr: k.rr }];
+      if (k.foot) add(x - k.foot.w / 2, y + k.hh, x + k.foot.w / 2, y + k.hh + k.foot.h);
+      if (lp?.box && !lp.inside) add(lp.box.x0, lp.box.y0, lp.box.x1, lp.box.y1);
+      if (n.chips?.length && (this.chipsFor === 'all' || (this.chipsFor === 'focus' && n.id === this.centerId))) for (const b of this.chipOffsets(n)) add(x + b.x, y + b.y, x + b.x + b.w, y + b.y + b.h);
+    }
+    while (todo.length) {
+      if (steps-- < 1) return null;
+      const g = todo.shift(), set = new Set(g.members), own = [], others = [];
+      for (const { n, boxes } of nodes) { const is = belongs(n, set); if (is) own.push(boxes[0]); else if (is === false) others.push(...boxes); }
+      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own, rings }) => ({ own: new Set(own), rings, curves: rings.map(roundCorners), at: null })));
+    }
+    // Labels keep off names, headings and each other. Then they had better be in sight of the first view, outside the areas of
+    // other groups, and nearest to one of their own. Each group's largest area always gets one, others only a good one.
+    const spots = this.groups.flatMap(g => (g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank })) : []));
+    const taken = [...this.captions, ...nodes.flatMap(q => q.boxes)];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const { boxes } of nodes) for (const b of boxes) { x0 = Math.min(x0, b.x - b.hw - 12); y0 = Math.min(y0, b.y - b.hh - 26); x1 = Math.max(x1, b.x + b.hw + 12); y1 = Math.max(y1, b.y + b.hh + 12); }
+    for (const { g, area, rank } of spots.sort((a, b) => a.rank - b.rank)) {
+      const rate = ({ x, y, hw }) => {
+        let r = (x - hw < x0 || x + hw > x1 || y - 7 < y0 - 12 || y + 7 > y1 ? 8 : 0) + (y - 7 < y0 ? 2 : 0), mine = Infinity, other = Infinity;
+        if (spots.some(s => s.g !== g && [-hw, 0, hw].some(dx => inside(s.area.rings[0], x + dx, y)))) r += 4;
+        for (const { boxes: [o] } of nodes) {
+          const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw), Math.max(0, Math.abs(y - o.y) - 7 - o.hh));
+          if (area.own.has(o)) mine = Math.min(mine, d); else other = Math.min(other, d);
+        }
+        if (mine > other) r += 1;
+        return rank && r ? Infinity : r;
+      };
+      area.at = hullLabelSpot(convexHull(area.rings[0]), this.measure(String(g.label), `600 11px ${this.theme.font}`), taken, rate, !rank);
+      if (area.at) taken.push({ ...area.at, hh: 7 });
+    }
+    this._areas.todo = null;
+    return of;
   }
 
   _drawHulls(ctx) {
@@ -767,16 +810,16 @@ export class Renderer {
       const color = h.group.color ?? theme.hullColor ?? theme.accent ?? '#0d9488';
       ctx.save();
       ctx.beginPath();
-      traceSmooth(ctx, h.poly);
+      for (const curve of h.curves) traceCurve(ctx, curve);
       ctx.globalAlpha = a * h.alpha;
       ctx.fillStyle = color;
-      ctx.fill();
+      ctx.fill('evenodd');
       ctx.globalAlpha = Math.min(1, a * 3) * h.alpha;
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.setLineDash([]);
       ctx.stroke();
-      if (h.group.label && this._scale >= this.perf.labelMinScale) {
+      if (h.at && this._scale >= this.perf.labelMinScale) {
         ctx.globalAlpha = Math.min(1, 0.95 * h.alpha);
         ctx.fillStyle = color;
         ctx.font = `600 11px ${theme.font}`;
@@ -971,8 +1014,8 @@ export class Renderer {
       ink, hulls: [], edges: [], nodes: [], chips: [], captions: [] };
     const ha = theme.hullAlpha ?? 0.08;
     for (const h of this.hullShapes()) {
-      scene.hulls.push({ d: smoothPathD(h.poly), color: h.group.color ?? theme.hullColor ?? theme.accent,
-        alpha: ha * h.alpha, label: h.group.label, lx: h.at?.x, ly: h.at ? h.at.y + 7 : 0 });
+      scene.hulls.push({ d: h.curves.map(curveD).join(''), color: h.group.color ?? theme.hullColor ?? theme.accent,
+        alpha: ha * h.alpha, label: h.at ? h.group.label : undefined, lx: h.at?.x, ly: h.at ? h.at.y + 7 : 0 });
     }
     const link = theme.link ?? { stroke: '#8b9ab3', width: 1.4 };
     for (const l of this.links) {

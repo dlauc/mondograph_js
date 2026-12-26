@@ -25,7 +25,6 @@ const E = Number(params.get('edges') ?? 800);
 const perf = {};
 if (params.has('maxDpr')) perf.maxDpr = Number(params.get('maxDpr'));
 if (params.has('shadowMaxNodes')) perf.shadowMaxNodes = Number(params.get('shadowMaxNodes'));
-if (params.has('hullQuantum')) perf.hullQuantum = Number(params.get('hullQuantum'));
 
 // deterministic PRNG
 let seed = 12345;

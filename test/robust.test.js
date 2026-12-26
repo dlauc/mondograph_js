@@ -4,7 +4,9 @@ import assert from 'node:assert/strict';
 import { FakeElement, installFakeDom, makeContainer } from './helpers/fakedom.js';
 import { arrowMoves } from '../src/arrows.js';
 import { gapBetween } from '../src/shapes.js';
-import { hullPolygon, outlineCircles } from '../src/hulls.js';
+import { hullPolygon, outlineCircles, inside } from '../src/hulls.js';
+import { readFileSync } from 'node:fs';
+import { adapt, neighbourhood } from '../examples/family/adapt.js';
 import * as register from '../examples/estate/data.js';
 
 installFakeDom();
@@ -859,17 +861,215 @@ test('only what came into view is counted as shown', async () => {
   assert.equal(live(), 'Showing 1 more: 1');
 });
 
-test('the outline round a group fits its members exactly once they are at rest', () => {
-  for (const layout of ['rings', 'sectors', 'similarity']) {
-    const { g } = make({ layout, data: { ...STAR, groups: [{ id: 'g', label: 'Group', members: ['n1', 'n2', 'n3', 'n4'] }] }, centerId: 'n0' }); rest();
+// ── Areas behind groups ────────────────────────────────────────────────────
+
+const rim = (o) => [[o.x, o.y], ...Array.from({ length: 24 }, (_, i) => { const c = Math.cos(i / 12 * Math.PI), s = Math.sin(i / 12 * Math.PI); return [o.x + Math.sign(Math.round(c * 1e6)) * (o.hw - o.rr) + c * o.rr, o.y + Math.sign(Math.round(s * 1e6)) * (o.hh - o.rr) + s * o.rr]; })];
+const shades = (area, [x, y]) => area.rings.filter(r => inside(r, x, y)).length % 2 === 1;
+/** How far a point is from a closed line. */
+const toLine = ([x, y], ring) => Math.min(...ring.map(([ax, ay], i) => { const [bx, by] = ring[(i + 1) % ring.length], t = Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2 || 1))); return Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay)); }));
+/** Everything shaded in the present picture that does not belong there, and members left out. */
+function misplaced(g) {
+  const r = g.renderer, areas = r.hullShapes(), wrong = [], { nodes, groups } = g.getScene();
+  for (const { id, members, label } of groups) {
+    const mine = areas.filter(a => a.group.id === id);
+    for (const n of nodes) {
+      const o = r.nodeState.get(n.id), all = n.type === 'stub' && n.members.every(m => members.includes(m));
+      if (members.includes(n.id)) { if (mine.filter(a => rim(o).every(p => shades(a, p))).length !== 1) wrong.push(`${n.id} is ${label}`); }
+      else if (!all && mine.some(a => rim(o).some(p => shades(a, p)))) wrong.push(`${n.id} is not ${label}`);
+    }
+  }
+  return wrong;
+}
+
+test('an area goes round everybody in the group and nobody else, in every layout', () => {
+  let plain = 0;
+  for (const layout of ['rings', 'sectors', 'similarity', 'layered']) {
+    const { g } = make({ layout, data: { ...STAR, groups: [{ id: 'g', label: 'Group', members: ['n1', 'n2', 'n3', 'n4'] }, { id: 'h', label: 'Other', members: ['n0', 'n7', 'n9'] }] }, centerId: 'n0' }); rest();
     for (const id of ['n5', 'n0', 'n2']) {
       g.setCenter(id); rest();
-      const r = g.renderer, [h] = r.hullShapes(), fresh = hullPolygon(['n1', 'n2', 'n3', 'n4'].flatMap(m => outlineCircles(r.nodeState.get(m))), 12);
-      assert.equal(h.poly.length, fresh.length);
-      h.poly.forEach((p, i) => { near(p[0], fresh[i][0], 0.11, `${layout} ${id}`); near(p[1], fresh[i][1], 0.11, `${layout} ${id}`); });
+      assert.deepEqual(misplaced(g), [], `${layout} ${id}`);
+      const r = g.renderer, own = ['n1', 'n2', 'n3', 'n4'], full = hullPolygon(own.flatMap(m => outlineCircles(r.nodeState.get(m))), 12), [h] = r.hullShapes();
+      const text = (m) => { const b = r.labelPlacement.get(m), { foot } = r.lookOf(g._sceneNodeById.get(m)), o = r.nodeState.get(m); return [b?.box && !b.inside ? b.box : null, foot && { x0: o.x - foot.w / 2, x1: o.x + foot.w / 2, y0: o.y, y1: o.y + o.hh + foot.h }].filter(Boolean).map(q => ({ x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, hw: (q.x1 - q.x0) / 2, hh: (q.y1 - q.y0) / 2, rr: 0 })); };
+      if ([...r.nodeState].some(([m, o]) => !own.includes(m) && [o, ...text(m)].some(q => rim({ ...q, hw: q.hw + 6, hh: q.hh + 6, rr: q.rr + 6 }).some(([x, y]) => inside(full, x, y))))) continue;
+      plain++;                                               // nobody in the way: the hull itself
+      assert.equal(h.rings.length, 1);
+      for (const [a, b] of [[h.rings[0], full], [full, h.rings[0]]]) for (const p of a) assert.ok(toLine(p, b) < 0.15, `${layout} ${id}: ${toLine(p, b)} px off the hull`);
     }
     g.destroy();
   }
+  assert.ok(plain >= 3, `${plain}`);
+});
+
+test('no name is shaded as another language’s, in any view of the names demo', async () => {
+  const DATA = adapt(JSON.parse(readFileSync(new URL('../examples/ui_sample_network.json', import.meta.url), 'utf8'))), ORDER = ['F2', 'F3', 'F4', 'F7', 'F5', 'F6', 'F8'];
+  for (const [W, H] of [[360, 330], [390, 520], [720, 560], [844, 300], [1050, 720], [1900, 960]]) for (const id of ['radovan-hr', 'friedrich-de', 'muhammad-ar', 'hiroshi-ja-kanji-kan', 'fred-en', 'etym-hmd-root']) {
+    const { g } = make({ theme: 'names', layout: 'sectors', labels: 'inside', chipsFor: 'focus', maxChips: 6, getNeighbors: async (x) => neighbourhood(DATA, x, 2),
+      layoutOptions: { sectorOrder: ORDER, sectorLabels: Object.fromEntries(ORDER.map(f => [f, `Relation ${f}`])), maxRing: 3, ...(W < 640 ? { maxPerSector: 4, minLabelGap: 60, margin: 56 } : { minLabelGap: 74, maxRows: 2, rowStep: 30 }) } }, W, H);
+    await g.setCenter(id); rest();
+    assert.deepEqual(misplaced(g), [], `${id} ${W}x${H}`);
+    // Each language is named, outside everybody else's area and off the names.
+    const areas = g.renderer.hullShapes(), names = [...g.renderer.nodeState.values()];
+    for (const gr of g.getScene().groups) assert.ok(areas.find(a => a.group.id === gr.id).at, `${id} ${W}x${H} ${gr.label}`);
+    const labels = areas.filter(a => a.at).map(a => ({ ...a.at, hh: 7, rr: 0 }));
+    labels.forEach((l, i) => { for (const o of [...g.renderer.captions, ...labels.slice(i + 1)]) assert.ok(gapBetween(l, { ...o, rr: 0 }) > 0, `${id} ${W}x${H}: a label lies on a heading or on another label`); });
+    for (const a of areas) if (a.at) {
+      const box = { x: a.at.x, y: a.at.y, hw: a.at.hw, hh: 5, rr: 0 };
+      assert.ok(!names.some(o => gapBetween(o, box) < 0), `${id} ${W}x${H}: ${a.group.label} lies on a name`);
+      assert.ok(!areas.some(b => b.group !== a.group && inside(b.rings[0], a.at.x, a.at.y)), `${id} ${W}x${H}: ${a.group.label} stands in another area`);
+    }
+    g.destroy();
+  }
+});
+
+test('areas come in as their members arrive, and an export shows them where they will be', () => {
+  const groups = [{ id: 'g', label: 'Group', members: ['n1', 'n2', 'n3', 'n4'] }], { g } = make({ layout: 'sectors', data: { ...STAR, groups }, centerId: 'n0' }), r = g.renderer; rest();
+  near(r.hullShapes()[0].alpha, 1, 0.001);
+  g.setCenter('n7');
+  const seen = [r.hullShapes()[0]?.alpha ?? 0], mid = r.snapshotScene({}).hulls;
+  for (let n = 0; frames.length && n < 3000; n++) { frames.shift()(now += 16.7); seen.push(r.hullShapes()[0]?.alpha ?? 0); }
+  assert.equal(seen[0], 0, 'gone while the names travel');
+  const back = seen.slice(seen.findIndex(a => a > 0));
+  assert.ok(back.some(a => a > 0.05 && a < 0.95) && back[back.length - 1] > 0.999, 'and back step by step');
+  assert.deepEqual(mid, r.snapshotScene({}).hulls);
+});
+
+test('a large scene leaves the areas out while it moves', () => {
+  const big = { nodes: Array.from({ length: 200 }, (_, i) => ({ id: `n${i}`, label: `Name ${i}` })), edges: Array.from({ length: 199 }, (_, i) => ({ id: `e${i}`, from: 'n0', to: `n${i + 1}`, family: `F${2 + (i % 5)}` })), groups: [0, 1, 2].map(k => ({ id: `g${k}`, members: Array.from({ length: 30 }, (_, i) => `n${1 + k + i * 5}`) })) };
+  const { g } = make({ data: big, centerId: 'n0', layout: 'sectors' }), r = g.renderer; rest();
+  assert.deepEqual(misplaced(g), []);
+  let drawn = 0, done = 0; const draw = r._drawHulls, set = r._groupAreas, ready = [];
+  r._drawHulls = function (ctx) { drawn++; assert.ok(!this._movingNow); ready.push(this._areas?.todo === null); draw.call(this, ctx); };
+  r._groupAreas = function (steps) { const before = this._areas?.todo?.length ?? 0, out = set.call(this, steps); if (steps === 1 && this._areas.todo && before) done = Math.max(done, before - this._areas.todo.length); return out; };
+  g.setCenter('n5'); rest();
+  assert.ok(drawn > 0, 'and shows them at rest');
+  assert.ok(ready.every(Boolean) && done === 1, 'worked out on the way, one group per frame');
+  assert.deepEqual(misplaced(g), []);
+});
+
+test('a "+N" stands in an area only if all it hides belongs there', () => {
+  const nodes = [{ id: 'c', label: 'Centre' }, ...Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, label: `Name ${i}`, popularity: 1 - i / 20 }))], edges = nodes.slice(1).map(n => ({ from: 'c', to: n.id, family: 'F2' }));
+  const areaRound = (members) => { const { g } = make({ layout: 'sectors', layoutOptions: { maxPerSector: 6 }, data: { nodes, edges, groups: [{ id: 'g', members: ['c', ...members] }] }, centerId: 'c' }); rest(); const stub = g.getScene().nodes.find(n => n.type === 'stub'), o = g.renderer.nodeState.get(stub.id); return { stub, in: g.renderer.hullShapes().some(a => rim(o).some(p => shades(a, p))), wrong: misplaced(g) }; };
+  const all = nodes.slice(1).map(n => n.id), mixed = areaRound(all.slice(0, -1)), same = areaRound(all);
+  assert.ok(mixed.stub.members.includes(all[11]) && !mixed.in, 'one of the hidden is somebody else'); assert.deepEqual(mixed.wrong, []);
+  assert.ok(same.in, 'all twelve are in it'); assert.deepEqual(same.wrong, []);
+});
+
+test('a "+N" that the page brings itself and lists in a group stands in its area', () => {
+  const nodes = [...STAR.nodes, { id: 'more:F2', type: 'stub', label: '+4 more', count: 4, members: [] }], edges = [...STAR.edges, { id: 'm', from: 'n0', to: 'more:F2', family: 'F2' }];
+  for (const layout of ['rings', 'sectors', 'similarity']) {
+    const { g } = make({ layout, data: { nodes, edges, groups: [{ id: 'g', label: 'Group', members: ['n0', 'n1', 'n4', 'more:F2'] }] }, centerId: 'n0' }); rest();
+    assert.deepEqual(misplaced(g), [], layout);
+    g.destroy();
+  }
+});
+
+/** The lines on the canvas while the areas are drawn, and how they are filled. */
+function drawnAreas(r) {
+  const was = r.ctx, paths = [], ctx = new Proxy(was, { get: (o, k) => (typeof o[k] !== 'function' ? o[k] : (...a) => {
+    if (k === 'beginPath') paths.push({ rings: [], rule: null });
+    const p = paths[paths.length - 1];
+    if (k === 'moveTo') p.rings.push([a]); else if (k === 'lineTo') p.rings[p.rings.length - 1].push(a); else if (k === 'quadraticCurveTo') p.rings[p.rings.length - 1].push(a.slice(0, 2), a.slice(2));
+    if (k === 'fill') p.rule = a[0] ?? 'nonzero';
+    return o[k](...a); }), set: (o, k, v) => { o[k] = v; return true; } });
+  r._drawHulls(ctx);
+  return paths.filter(p => p.rule);
+}
+
+test('a clearing stays clear on the canvas and in an export', () => {
+  const { g } = make({ layout: 'sectors', data: { ...STAR, groups: [{ id: 'g', label: 'Group', members: STAR.nodes.slice(1).map(n => n.id) }] }, centerId: 'n0' }), r = g.renderer; rest();
+  const [area, more] = r.hullShapes(), [path] = drawnAreas(r), at = r.nodeState.get('n0');
+  assert.equal(more, undefined); assert.equal(area.rings.length, 2);
+  assert.equal(path.rule, 'evenodd'); assert.equal(path.rings.length, 2);
+  assert.ok(!shades(path, [at.x, at.y]), 'the centre is not in the group');
+  for (const n of STAR.nodes.slice(1)) { const o = r.nodeState.get(n.id); assert.ok(shades(path, [o.x, o.y]), n.id); }
+  assert.equal(r.snapshotScene({}).hulls[0].d.match(/M/g).length, 2);
+});
+
+test('an area keeps clear of strangers’ names below or beside them, and of their other spellings', () => {
+  const kinds = { foot: 0, beside: 0, chip: 0 };
+  for (const layout of ['sectors', 'rings', 'similarity', 'layered']) for (const wide of [0, 400]) {
+    const nodes = Array.from({ length: 22 }, (_, i) => ({ id: `n${i}`, label: `Longer name ${i}`, type: i % 4 ? 'form' : 'image', chips: [{ id: `c${i}`, label: `Ч${i}` }] })), mine = nodes.filter((_, i) => i % 3 !== 1).map(n => n.id);
+    const { g } = make({ layout, perf: { widenMaxNodes: wide }, chipsFor: 'all', data: { nodes, edges: nodes.slice(1).map((n, i) => ({ from: i < 10 ? 'n0' : `n${i % 10}`, to: n.id, family: `F${2 + (i % 4)}` })), groups: [{ id: 'g', members: mine }] }, centerId: 'n0' }); rest();
+    const r = g.renderer, areas = r.hullShapes();
+    for (const n of g.getScene().nodes) if (!mine.includes(n.id)) {
+      const o = r.nodeState.get(n.id), lp = r.labelPlacement.get(n.id), { foot } = r.lookOf(n), boxes = [];
+      if (foot) boxes.push(['foot', o.x - foot.w / 2, o.y + o.hh, o.x + foot.w / 2, o.y + o.hh + foot.h]);
+      if (lp?.box && !lp.inside) boxes.push(['beside', lp.box.x0, lp.box.y0, lp.box.x1, lp.box.y1]);
+      for (const b of r.chipOffsets(n)) boxes.push(['chip', o.x + b.x, o.y + b.y, o.x + b.x + b.w, o.y + b.y + b.h]);
+      for (const [kind, x0, y0, x1, y1] of boxes) { kinds[kind]++; assert.ok(![x0 + 2, (x0 + x1) / 2, x1 - 2].some(x => [y0 + 2, (y0 + y1) / 2, y1 - 2].some(y => areas.some(a => shades(a, [x, y])))), `${layout} ${wide}: ${kind} of ${n.id}`); }
+    }
+    g.destroy();
+  }
+  assert.ok(Object.values(kinds).every(Boolean), JSON.stringify(kinds));
+});
+
+test('the padding of a group is what the page asks for', () => {
+  const width = (padding) => { const { g } = make({ layout: 'sectors', data: { ...STAR, groups: [{ id: 'g', members: ['n1'], padding }] }, centerId: 'n0' }); rest(); const xs = g.renderer.hullShapes()[0].rings[0].map(p => p[0]); g.destroy(); return Math.max(...xs) - Math.min(...xs); };
+  near(width(30) - width(10), 40, 0.5);
+});
+
+test('areas come in once: names that only pass through their places do not bring them in', async () => {
+  const DATA = adapt(JSON.parse(readFileSync(new URL('../examples/ui_sample_network.json', import.meta.url), 'utf8')));
+  const { g } = make({ theme: 'names', layout: 'sectors', getNeighbors: async (x) => neighbourhood(DATA, x, 2), layoutOptions: { maxRing: 3, minLabelGap: 74, maxRows: 2, rowStep: 30 } }, 1050, 720), r = g.renderer;
+  await g.setCenter('radovan-hr'); rest();
+  for (const id of ['friedrich-de', 'radovan-hr', 'muhammad-ar']) {
+    await g.setCenter(id);
+    const seen = new Map();
+    for (let n = 0; frames.length && n < 3000; n++) { frames.shift()(now += 16.7); for (const { id: k } of r.groups) seen.set(k, [...(seen.get(k) ?? []), Math.max(0, ...r.hullShapes().filter(h => h.group.id === k).map(h => h.alpha))]); }
+    for (const [k, a] of seen) { let top = 0; for (const v of a) { assert.ok(v > top - 0.1, `${id}, ${k}: ${top} and then ${v}`); top = Math.max(top, v); } assert.ok(top > 0.99); }
+  }
+});
+
+test('two groups with the same member: both names, side by side, next to it', () => {
+  const groups = [{ id: 'g', label: 'First', members: ['n1'] }, { id: 'h', label: 'Second', members: ['n1'] }];
+  for (const layout of ['rings', 'sectors', 'similarity', 'layered']) {
+    const { g } = make({ layout, data: { ...STAR, groups }, centerId: 'n0' }), r = g.renderer; rest();
+    const [a, b] = r.hullShapes().map(h => ({ ...h.at, hh: 7, rr: 0 })), all = [...r.nodeState].map(([id, o]) => [id, gapBetween(o, a), gapBetween(o, b)]);
+    assert.ok(gapBetween(a, b) > 0, layout);
+    for (const k of [1, 2]) assert.equal(all.sort((x, y) => x[k] - y[k])[0][0], 'n1', `${layout}: nearest to the name it is about`);
+    g.destroy();
+  }
+});
+
+/** Names at fixed places, all linked to the first. */
+const placed = (places, groups, W, H) => make({ layout: (gr) => new Map(gr.nodes.map(n => [n.id, { x: n.x, y: n.y }])), data: { nodes: places.map(([id, x, y]) => ({ id, label: id, x, y })), edges: places.slice(1).map(([id]) => ({ from: places[0][0], to: id })), groups }, centerId: places[0][0] }, W, H).g;
+
+test('the name of a group: in sight, at the largest of its areas first, at a small one only where it fits', () => {
+  let g = placed([['c', 500, 300], ['far', 80, 80]], [{ id: 'g', label: 'A rather long name for a group', members: ['far'] }]), r = g.renderer; rest();
+  let [{ at }] = r.hullShapes();
+  assert.ok(at.x - at.hw >= r.nodeState.get('far').x - r.nodeState.get('far').hw - 12.5, 'does not stick out to the left of everything');
+
+  // 'both' is a small area of the first group, but all there is of the second
+  const wall = Array.from({ length: 9 }, (_, i) => [`w${i}`, 330, 40 * i - 160]);
+  g = placed([['a', 0, 0], ['b', 110, 0], ...wall, ['both', 640, 0]], [{ id: 'g', label: 'First', members: ['a', 'b', 'both'] }, { id: 'h', label: 'Other', members: ['both'] }]); r = g.renderer; rest();
+  let [, small, own] = r.hullShapes();
+  assert.deepEqual([small.group.id, own.group.id], ['g', 'h']);
+  assert.ok(own.at && (!small.at || small.at.y > own.at.y), 'the better place is for the group that has no other');
+
+  // round the small area there is room for a name, but it would stand nearer to others
+  const round = Array.from({ length: 8 }, (_, i) => [`s${i}`, 640 + 100 * Math.cos(i * Math.PI / 4), 72 * Math.sin(i * Math.PI / 4)]);
+  g = placed([['a', 0, 0], ['b', 110, 0], ...wall, ['small', 640, 0], ...round], [{ id: 'g', label: 'First', members: ['a', 'b', 'small'] }]); r = g.renderer; rest();
+  const areas = r.hullShapes();
+  assert.equal(areas.length, 2); assert.ok(areas[0].at); assert.equal(areas[1].at, null);
+});
+
+test('areas and the marks of a layout: a card shown again belongs, a button is in nobody’s way', () => {
+  const nodes = [{ id: 'p', type: 'parcel', label: '1204/3' }, { id: 'q', type: 'parcel', label: '88/1' }, { id: 'o', type: 'person', label: 'Ana' }, { id: 'u', type: 'person', label: 'Ivo' }], owns = (a, b) => ({ from: a, to: b, type: 'owns', label: '1/2' });
+  const { g } = make({ layout: 'ownership', layoutOptions: { holdings: true }, theme: 'estate', data: { nodes, edges: [owns('o', 'p'), owns('u', 'p'), owns('o', 'q'), owns('u', 'q')], groups: [{ id: 'g', members: ['q'] }] }, centerId: 'p' }); rest();
+  const cards = g.getScene().nodes, again = cards.find(n => n.toggle === 'also'), areas = g.renderer.hullShapes(), whole = (id) => areas.filter(a => rim(g.renderer.nodeState.get(id)).every(p => shades(a, p))).length;
+  assert.equal(again?.of, 'q');
+  assert.deepEqual(cards.map(n => [n.id, whole(n.id)]), cards.map(n => [n.id, +(n.id === 'q' || n === again)]));
+
+  // everybody is in the group: the area is the plain hull, whatever buttons stand on it
+  let buttons = 0;
+  for (const id of ['me', 'f', 'ff']) {
+    const { g } = make({ layout: 'family', theme: 'genealogy', data: { ...LINE, groups: [{ id: 'g', members: LINE.nodes.map(n => n.id) }] }, centerId: id }, 800, 700); rest();
+    buttons += g.getScene().nodes.filter(n => n.toggle && n.toggle !== 'also').length;
+    assert.deepEqual(g.renderer.hullShapes().map(h => h.rings.length), [1], id);
+    const [{ rings: [ring] }] = g.renderer.hullShapes(), own = g.getScene().nodes.filter(n => n.type !== 'stub').flatMap(n => outlineCircles(g.renderer.nodeState.get(n.id)));
+    for (const p of hullPolygon(own, 12)) assert.ok(toLine(p, ring) < 0.5, `${id}: ${toLine(p, ring)}`);
+  }
+  assert.ok(buttons > 0);
 });
 
 test('a device that falls behind gets hairlines while a large scene moves, and full lines at rest', () => {

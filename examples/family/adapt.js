@@ -60,9 +60,9 @@ export function adapt(raw) {
   const byId = new Map(nodes.map(n => [n.id, n]));
   const edges = [];
   const chipOnly = new Set();
-  raw.edges.forEach((e, i) => {
+  // numbered after the others are left out, so the marks do not change with rows nobody sees
+  raw.edges.filter(e => FAMILY_OF[e.predicate]).forEach((e, i) => {
     const fam = FAMILY_OF[e.predicate];
-    if (fam === null || fam === undefined) return;
     const assertionId = `as-${i}`;
     if (fam === 'F1') {
       // chip on the object; the subject spelling is a chip, not a node

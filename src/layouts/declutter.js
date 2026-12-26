@@ -268,7 +268,7 @@ export function spreadRows(targets, shapes, layers, o) {
  * @param {Array<{family:string}>} sectors
  * @param {Map<string,{x,y}>} targets
  * @param {Map<string,{hw,hh,rr,dy?}>} shapes
- * @param {{cx:number, cy:number, sx:number, sy:number, taken?:Array<{x,y,hw,hh,rr}>, familyOf:(id:string)=>string, text:(family:string)=>({t:string,w:number}|null)}} o
+ * @param {{cx:number, cy:number, sx:number, sy:number, familyOf:(id:string)=>string, text:(family:string)=>({t:string,w:number}|null)}} o
  * @returns {Array<{family:string, t:string, x:number, y:number, hw:number, hh:number}>}
  */
 export function placeCaptions(sectors, targets, shapes, o) {
@@ -290,7 +290,7 @@ export function placeCaptions(sectors, targets, shapes, o) {
       for (const v of [-1, 1]) spots.push({ x: s.x + v * (s.hw + hw + 7), y: s.y, out: v * ux, shift: 0 });
       for (const p of spots) {
         const at = { x: p.x, y: p.y, hw, hh, rr: 0 };
-        if (solid.some(q => q !== s && gapBetween(at, q) < 4) || placed.some(q => gapBetween(at, q) < 7) || o.taken?.some(q => gapBetween(at, q) < 4)) continue;
+        if (solid.some(q => q !== s && gapBetween(at, q) < 4) || placed.some(q => gapBetween(at, q) < 7)) continue;
         const over = Math.max(0, x0 - (p.x - hw)) + Math.max(0, p.x + hw - x1) + Math.max(0, y0 - (p.y - hh)) + Math.max(0, p.y + hh - y1);
         const cost = (1 - p.out) * 34 + (max - far(s)) * 0.22 + p.shift * 12 + over * 0.6;
         if (!best || cost < best.cost) best = { cost, at };

@@ -1297,12 +1297,12 @@ function placeLabels(items, opts) {
       [-(hw + w / 2 + gap + 1), 0, false]
     ];
     let done = false;
-    for (const [dx, dy, inside] of cands) {
-      if (inside && it.fitW != null && w > it.fitW) continue;
+    for (const [dx, dy, inside2] of cands) {
+      if (inside2 && it.fitW != null && w > it.fitW) continue;
       const b2 = box(dx, dy, w);
       if (placed.hits(b2) || discs.hits(b2, it.id)) continue;
       placed.add(b2);
-      out.set(it.id, { text: it.text, dx, dy, inside, truncated: false, hidden: false, box: b2 });
+      out.set(it.id, { text: it.text, dx, dy, inside: inside2, truncated: false, hidden: false, box: b2 });
       done = true;
       break;
     }
@@ -2248,7 +2248,7 @@ function drawLooks(ctx, items, theme, o = {}) {
   ctx.restore();
 }
 function drawText(ctx, list, theme, o) {
-  const inside = /* @__PURE__ */ new Map(), outside = [];
+  const inside2 = /* @__PURE__ */ new Map(), outside = [];
   for (const it of list) {
     const { look, lp, x, y } = it;
     if (!look.lines || o.noText?.(it)) continue;
@@ -2257,19 +2257,19 @@ function drawText(ctx, list, theme, o) {
       if (i && o.noSub) return;
       const size = !i && lp?.size ? lp.size : l.size, font = size === l.size ? l.font : lineFont(l, size, theme);
       if (i) {
-        push(inside, font, [l.t, x, y + (out || lp?.hidden ? l.alone : l.y), l.fill]);
+        push(inside2, font, [l.t, x, y + (out || lp?.hidden ? l.alone : l.y), l.fill]);
         return;
       }
       if (look.below) outside.push([l.t, x, y + look.hh + 13, theme.nodeLabel ?? l.fill, font]);
       else if (lp?.hidden) return;
       else if (out) outside.push([lp.text, x + lp.dx, y + lp.dy + size * 0.35, theme.nodeLabel ?? l.fill, font]);
-      else push(inside, font, [lp ? lp.text : l.t, x, y + l.y, l.fill]);
+      else push(inside2, font, [lp ? lp.text : l.t, x, y + l.y, l.fill]);
     });
   }
   ctx.textAlign = "center";
   ctx.textBaseline = "alphabetic";
   let fill = "";
-  for (const [font, texts] of inside) {
+  for (const [font, texts] of inside2) {
     ctx.font = font;
     for (const [t, x, y, f2] of texts) {
       if (f2 !== fill) ctx.fillStyle = fill = f2;
@@ -2498,7 +2498,7 @@ function sceneToSVG(scene) {
   out.push(`<rect x="${f(scene.vx ?? 0)}" y="${f(scene.vy ?? 0)}" width="${f(scene.W)}" height="${f(scene.H)}" fill="${escapeXml(scene.background)}"/>`);
   out.push('<g class="mg-hulls">');
   for (const h of scene.hulls ?? []) {
-    out.push(`<path d="${h.d}" fill="${escapeXml(h.color)}" fill-opacity="${f(h.alpha)}" stroke="${escapeXml(h.color)}" stroke-opacity="${f(Math.min(1, h.alpha * 3))}" stroke-width="1"/>`);
+    out.push(`<path d="${h.d}" fill="${escapeXml(h.color)}" fill-opacity="${f(h.alpha)}" fill-rule="evenodd" stroke="${escapeXml(h.color)}" stroke-opacity="${f(Math.min(1, h.alpha * 3))}" stroke-width="1"/>`);
     if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(h.color)}">${escapeXml(h.label)}</text>`);
   }
   out.push("</g>");
@@ -2808,44 +2808,214 @@ function outlineCircles(o) {
   for (const sx of ix > 0.5 ? [-1, 1] : [0]) for (const sy of iy > 0.5 ? [-1, 1] : [0]) out.push({ x: o.x + sx * ix, y: o.y + sy * iy, r: o.rr });
   return out;
 }
-function traceSmooth(ctx, poly) {
-  const n2 = poly.length;
-  if (n2 < 3) return;
-  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  const m0 = mid(poly[n2 - 1], poly[0]);
-  ctx.moveTo(m0[0], m0[1]);
-  for (let i = 0; i < n2; i++) {
-    const p = poly[i], m = mid(p, poly[(i + 1) % n2]);
-    ctx.quadraticCurveTo(p[0], p[1], m[0], m[1]);
-  }
-  ctx.closePath();
+var CLEAR = 5;
+var ROUND = 26;
+var REACH = 60;
+var FAR = 1e4;
+function distance(o, px, py) {
+  const dx = Math.abs(px - o.x) - o.hw + o.rr, dy = Math.abs(py - o.y) - o.hh + o.rr;
+  return (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o.rr;
 }
-function smoothPathD(poly) {
-  const n2 = poly.length;
-  if (n2 < 3) return "";
-  const f2 = (v) => Math.round(v * 10) / 10;
-  const mid = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-  const m0 = mid(poly[n2 - 1], poly[0]);
-  let d = `M${f2(m0[0])} ${f2(m0[1])}`;
-  for (let i = 0; i < n2; i++) {
-    const p = poly[i], m = mid(p, poly[(i + 1) % n2]);
-    d += `Q${f2(p[0])} ${f2(p[1])} ${f2(m[0])} ${f2(m[1])}`;
-  }
-  return d + "Z";
+function soft2(a, b, k) {
+  const h = k - Math.abs(a - b);
+  return Math.min(a, b) - (h > 0 ? h * h / (4 * k) : 0);
 }
-function hullLabelSpot(poly, w, taken = []) {
+function groupAreas(own, others, pad = 12, tight = false, mates = []) {
+  if (!own.length) return [];
+  const poly = hullPolygon(own.flatMap(outlineCircles), pad), n2 = poly.length;
+  if (n2 < 3) return [];
+  const sides = new Float64Array(n2 * 4);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < n2; i++) {
+    const [x, y] = poly[i], [u, v] = poly[(i + 1) % n2], l = Math.hypot(u - x, v - y);
+    sides.set([x, y, (u - x) / l, (v - y) / l], i * 4);
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  const reaches = (o) => {
+    if (o.x + o.hw < x0 - CLEAR || o.x - o.hw > x1 + CLEAR || o.y + o.hh < y0 - CLEAR || o.y - o.hh > y1 + CLEAR) return false;
+    for (let s = 0; s < sides.length; s += 4) {
+      const ux = sides[s + 2], uy = sides[s + 3];
+      if (ux * (o.y - sides[s + 1]) - uy * (o.x - sides[s]) + Math.abs(uy) * (o.hw - o.rr) + Math.abs(ux) * (o.hh - o.rr) + o.rr < -CLEAR) return false;
+    }
+    return true;
+  };
+  const strangers = others.filter(reaches), among = strangers.concat(mates.filter(reaches));
+  if (!among.length) return [{ own, rings: [poly] }];
+  const size = (x1 - x0) * (y1 - y0), least = own.reduce((m, o) => Math.min(m, o.hw, o.hh), Infinity) + pad;
+  const cell = Math.max(2, Math.sqrt(size / 1e6), Math.min(1.2 * least, Math.max(5, Math.min(10, Math.sqrt(size / 5e3)))));
+  const left = x0 - 1.5 * cell, top = y0 - 1.5 * cell, w = Math.ceil((x1 - left) / cell) + 3, h = Math.ceil((y1 - top) / cell) + 3;
+  const member = new Float32Array(w * h).fill(FAR), other = new Float32Array(w * h).fill(FAR), edge = new Float32Array(w * h).fill(FAR);
+  const crowd = tight || strangers.length > 2 * own.length;
+  const near = (o, r, put) => {
+    const i0 = Math.max(0, Math.floor((o.x - o.hw - r - left) / cell)), i1 = Math.min(w - 1, Math.ceil((o.x + o.hw + r - left) / cell));
+    const j0 = Math.max(0, Math.floor((o.y - o.hh - r - top) / cell)), j1 = Math.min(h - 1, Math.ceil((o.y + o.hh + r - top) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) put(j * w + i, distance(o, left + i * cell, top + j * cell));
+  };
+  for (const o of among) near(o, CLEAR + ROUND, (k, d) => {
+    if (d < other[k]) other[k] = d;
+    edge[k] = soft2(edge[k], d - CLEAR, ROUND);
+  });
+  for (const o of own) near(o, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, (k, d) => {
+    if (d < member[k]) member[k] = d;
+  });
+  const from = new Float32Array(h).fill(-Infinity), to = new Float32Array(h).fill(Infinity);
+  for (let j = 0; j < h; j++) for (let s = 0; s < sides.length; s += 4) {
+    const uy = sides[s + 3], c = sides[s + 2] * (top + j * cell - sides[s + 1]) + uy * sides[s] - ROUND;
+    if (uy > 1e-9) to[j] = Math.min(to[j], c / uy);
+    else if (uy < -1e-9) from[j] = Math.max(from[j], c / uy);
+    else if (c < 0) to[j] = -Infinity;
+  }
+  const depth = (k) => {
+    const i = k % w, j = (k - i) / w, x = left + i * cell, y = top + j * cell, m = member[k], e = edge[k];
+    let d = FAR;
+    if (x < from[j] || x > to[j]) for (let s = 0; s < sides.length && d > -2 * cell; s += 4) d = Math.min(d, sides[s + 2] * (y - sides[s + 1]) - sides[s + 3] * (x - sides[s]));
+    const cut = soft2(crowd ? soft2(d, REACH - m, ROUND) : d, e, ROUND), round = Math.min(pad - m, (other[k] - m) / 2), blend = 14 * Math.max(0, Math.min(1, 1 - e / ROUND));
+    return Math.min(-soft2(-cut, -round, blend), other[k] - Math.min(CLEAR, m));
+  };
+  const D = new Float32Array(w * h).fill(NaN), part = new Int32Array(w * h), todo = new Int32Array(w * h), parts = [];
+  const at = (k) => D[k] === D[k] ? D[k] : D[k] = depth(k);
+  for (const o of own) {
+    const k = Math.floor((o.y - top) / cell) * w + Math.floor((o.x - left) / cell);
+    const start = [k, k + 1, k + w, k + w + 1].reduce((a, b) => at(b) > at(a) ? b : a);
+    if (at(start) <= 0) continue;
+    if (part[start]) {
+      parts[part[start] - 1].push(o);
+      continue;
+    }
+    const p = parts.push([o]);
+    let n3 = 0;
+    const go = (c) => {
+      if (!part[c] && at(c) > 0) {
+        part[c] = p;
+        todo[n3++] = c;
+      }
+    };
+    go(start);
+    while (n3) {
+      const c = todo[--n3];
+      go(c - 1);
+      go(c + 1);
+      go(c - w);
+      go(c + w);
+    }
+  }
+  if (parts.length > 1) return parts.flatMap((some) => groupAreas(some, strangers, pad, crowd, mates.concat(...parts.filter((p) => p !== some)))).sort((a, b) => b.own.length - a.own.length);
+  for (let k = 0; k < D.length; k++) if (!part[k] && !(D[k] <= 0)) D[k] = -1;
+  const space = (r) => Math.abs(r.reduce((s, p, i) => {
+    const q = r[(i + 1) % r.length];
+    return s + p[0] * q[1] - q[0] * p[1];
+  }, 0)) / 2;
+  const rings2 = outlines(D, w, h).map((r) => sparse(r.map(([i, j]) => [left + i * cell, top + j * cell]))).filter((r) => r.length > 2).sort((a, b) => space(b) - space(a));
+  return parts.length && rings2.length ? [{ own: parts[0], rings: rings2.filter((r, i) => !i || space(r) > 150) }] : [];
+}
+function inside(ring, x, y) {
+  let odd = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const ay = ring[i][1], by = ring[j][1];
+    if (ay > y !== by > y && x < (ring[j][0] - ring[i][0]) * (y - ay) / (by - ay) + ring[i][0]) odd = !odd;
+  }
+  return odd;
+}
+function outlines(D, w, h) {
+  const next = new Int32Array(w * h * 2).fill(-1), starts = [], out = [];
+  const pass = (a, b) => Math.min(a, b) * 2 + (Math.abs(a - b) === 1 ? 0 : 1);
+  const spot = (key) => {
+    const down = key % 2, a = (key - down) / 2, t = D[a] / (D[a] - D[a + (down ? w : 1)]), i = a % w, j = (a - i) / w;
+    return down ? [i, j + t] : [i + t, j];
+  };
+  for (let j = 0; j < h - 1; j++) for (let i = 0; i < w - 1; i++) {
+    const a = j * w + i, on = D[a] > 0;
+    if (on === D[a + 1] > 0 && on === D[a + w] > 0 && on === D[a + w + 1] > 0) continue;
+    const c = [a, a + 1, a + w + 1, a + w], out2 = [], into = [];
+    for (let k = 0; k < 4; k++) {
+      const x = D[c[k]] > 0, y = D[c[(k + 1) % 4]] > 0;
+      if (x && !y) out2.push(k);
+      else if (y && !x) into.push(k);
+    }
+    const at = (k) => pass(c[k], c[(k + 1) % 4]), full = out2.length > 1 && D[c[0]] + D[c[1]] + D[c[2]] + D[c[3]] > 0;
+    for (const k of out2) {
+      next[at(k)] = at(out2.length === 1 ? into[0] : (k + (full ? 1 : 3)) % 4);
+      starts.push(at(k));
+    }
+  }
+  for (const start of starts) {
+    const ring = [];
+    for (let k = start; next[k] >= 0; ) {
+      ring.push(spot(k));
+      const to = next[k];
+      next[k] = -1;
+      k = to;
+    }
+    if (ring.length) out.push(ring);
+  }
+  return out;
+}
+function sparse(ring) {
+  const out = [], far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]), step = Math.min(7, ring.reduce((s, p, i) => s + far(p, ring[(i + 1) % ring.length]), 0) / 16);
+  for (const p of ring) if (!out.length || far(p, out[out.length - 1]) >= step) out.push(p);
+  return out;
+}
+function roundCorners(ring) {
+  const n2 = ring.length;
+  return n2 < 3 ? [] : ring.map((p, i) => {
+    const towards = (q) => {
+      const k = Math.min(0.5, 12 / (Math.hypot(q[0] - p[0], q[1] - p[1]) || 1));
+      return [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+    };
+    return [towards(ring[(i + n2 - 1) % n2]), p, towards(ring[(i + 1) % n2])];
+  });
+}
+function traceCurve(ctx, curve) {
+  curve.forEach(([s, p, e], i) => {
+    if (i) ctx.lineTo(s[0], s[1]);
+    else ctx.moveTo(s[0], s[1]);
+    ctx.quadraticCurveTo(p[0], p[1], e[0], e[1]);
+  });
+  if (curve.length) ctx.closePath();
+}
+function curveD(curve) {
+  const f2 = (p) => `${Math.round(p[0] * 10) / 10} ${Math.round(p[1] * 10) / 10}`;
+  let d = "", at = "";
+  for (const [s, p, e] of curve) {
+    const from = f2(s);
+    if (from !== at) d += (d ? "L" : "M") + from;
+    at = f2(e);
+    d += `Q${f2(p)} ${at}`;
+  }
+  return d && `${d}Z`;
+}
+function hullLabelSpot(poly, w, taken = [], rate = () => 0, must = true) {
   const hw = w / 2, hh = 7;
   const cx = poly.reduce((s, p) => s + p[0], 0) / poly.length, cy = poly.reduce((s, p) => s + p[1], 0) / poly.length;
-  let best = null, top = null;
+  let best = null, least = Infinity, top = null, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const [x, y] of poly) {
+    x0 = Math.min(x0, x);
+    y0 = Math.min(y0, y);
+    x1 = Math.max(x1, x);
+    y1 = Math.max(y1, y);
+  }
+  const near = taken.filter((b) => b.x + b.hw > x0 - w - 12 && b.x - b.hw < x1 + w + 12 && b.y + b.hh > y0 - 28 && b.y - b.hh < y1 + 28);
+  const line = poly.flatMap((p, i) => {
+    const q = poly[(i + 1) % poly.length], n2 = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 80) || 1;
+    return Array.from({ length: n2 }, (_, j) => [p[0] + (q[0] - p[0]) * j / n2, p[1] + (q[1] - p[1]) * j / n2]);
+  });
+  for (const [x, y] of line) {
     const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
     const out = Math.min(hw / Math.max(1e-6, Math.abs(ux)), hh / Math.max(1e-6, Math.abs(uy))) + 4;
     const at = { x: x + ux * out, y: y + uy * out, hw };
     if (!top || at.y < top.y) top = at;
-    if (best && at.y >= best.y) continue;
-    if (!taken.some((b) => Math.abs(b.x - at.x) < b.hw + hw + 4 && Math.abs(b.y - at.y) < b.hh + hh + 2)) best = at;
+    if (least === 0 && at.y >= best.y) continue;
+    if (near.some((b) => Math.abs(b.x - at.x) < b.hw + hw + 4 && Math.abs(b.y - at.y) < b.hh + hh + 2)) continue;
+    const r = rate(at);
+    if (r < least || r === least && best && at.y < best.y) {
+      best = at;
+      least = r;
+    }
   }
-  return best ?? top;
+  return best ?? (must ? top : null);
 }
 
 // src/view.js
@@ -2893,8 +3063,6 @@ var DEFAULT_PERF = {
   // below this zoom, chips are not drawn
   widenMaxNodes: 400,
   // up to this many nodes, a disc grows into a pill to fit its name
-  hullQuantum: 4,
-  // while names move, hull outlines are recomputed only when members get this far (px)
   floatMaxNodes: 80,
   // the theme's resting float is switched off above this many nodes
   floatMs: 4e3,
@@ -2906,7 +3074,7 @@ var DEFAULT_PERF = {
   layerMinMs: 2,
   // scenes that draw faster than this are not worth a layer
   motionLOD: true,
-  // while a large scene animates: no chips, sub-labels or edge marks, dashes drawn solid
+  // while a large scene animates: no chips, sub-labels, edge marks or areas behind groups, dashes drawn solid
   lodMinNodes: 150
 };
 var FRAME = 1e3 / 60;
@@ -2915,6 +3083,7 @@ var LAYER_AREA = 4096 * 4096;
 var clock = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 var BESIDE = 20;
 var sideOf = (look, lp) => BESIDE + Math.max(look.hw, look.foot ? look.foot.w / 2 : 0, lp?.box && !lp.inside ? Math.abs(lp.dx) + (lp.box.x1 - lp.box.x0) / 2 : 0);
+var belongs = (n2, set) => set.has(n2.id) || (n2.type !== "stub" ? false : n2.toggle === "also" ? set.has(n2.of) : n2.toggle ? null : !!n2.members?.length && n2.members.every((id) => set.has(id)));
 var hits = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 var Renderer = class {
   /**
@@ -2977,7 +3146,7 @@ var Renderer = class {
     this._pairs = null;
     this._looks = /* @__PURE__ */ new Map();
     this._chipCache = /* @__PURE__ */ new Map();
-    this._hullCache = /* @__PURE__ */ new Map();
+    this._areas = null;
     this._measureCache = /* @__PURE__ */ new Map();
     this._measure = (t, f2) => this.measure(t, f2);
     this._dirty = true;
@@ -3433,7 +3602,8 @@ var Renderer = class {
   _drawBase(ctx, clip, lod = false) {
     if (this.showRings) this._drawRings(ctx);
     this._drawAura(ctx);
-    this._drawHulls(ctx);
+    if (!lod) this._drawHulls(ctx);
+    else if (this.groups?.length) this._groupAreas(1);
     this._drawLinks(ctx);
     const seen = (g) => {
       if (g.pts) {
@@ -3639,39 +3809,86 @@ var Renderer = class {
     });
     ctx.restore();
   }
-  /** Hull polygons for the current frame. In motion one is kept while its members stay within hullQuantum px; at rest it fits them exactly. */
+  /** The areas behind groups. They stand where the members come to rest, and fade in as those arrive. */
   hullShapes() {
     const out = [];
-    const q = this._movingNow ? this.perf.hullQuantum : 0.1;
-    const keep = /* @__PURE__ */ new Set();
+    let areas = null;
     for (const g of this.groups || []) {
-      const circles = [];
-      let sig = "";
-      let alpha = 0;
+      let alpha = 0, far = 0;
       for (const id of g.members || []) {
-        const o = this.nodeState.get(id);
-        if (!o || o.opacity < 0.05) continue;
-        circles.push(...outlineCircles(o));
-        sig += id + ":" + Math.round(o.x / q) + "," + Math.round(o.y / q) + "," + Math.round(o.hw) + ";";
+        const o = this.nodeState.get(id), s = this.springNodes.get(id);
+        if (!o || !s || Math.max(o.opacity, s.targetOpacity) < 0.05) continue;
         alpha = Math.max(alpha, o.opacity);
+        far = Math.max(far, Math.hypot(s.x - s.targetX, 3 * s.vx), Math.hypot(s.y - s.targetY, 3 * s.vy));
       }
-      if (!circles.length) continue;
-      keep.add(g.id);
-      let c = this._hullCache.get(g.id);
-      if (!c || c.sig !== sig) {
-        const poly = hullPolygon(circles, g.padding ?? 12);
-        c = { sig, poly, at: null };
-        this._hullCache.set(g.id, c);
-      }
-      if (g.label && (!c.at || c.captions !== this.captions)) {
-        c.captions = this.captions;
-        const taken = [...this.captions, ...[...this.nodeState.values()].map((o) => ({ x: o.x, y: o.y, hw: o.hw, hh: o.hh })), ...out.filter((h) => h.at).map((h) => ({ ...h.at, hh: 7 }))];
-        c.at = hullLabelSpot(c.poly, this.measure(String(g.label), `600 11px ${this.theme.font}`), taken);
-      }
-      out.push({ group: g, poly: c.poly, at: c.at, alpha });
+      alpha *= Math.max(0, Math.min(1, (40 - far) / 32));
+      if (alpha < 0.01) continue;
+      areas ?? (areas = this._groupAreas());
+      for (const a of areas.get(g.id) ?? []) out.push({ group: g, ...a, alpha });
     }
-    for (const id of this._hullCache.keys()) if (!keep.has(id)) this._hullCache.delete(id);
     return out;
+  }
+  /**
+   * The areas of each group and the places of their labels; kept until a node, a name or a heading stands elsewhere.
+   * With `steps`, only that many groups at a time, and null until the last one is done.
+   */
+  _groupAreas(steps = Infinity) {
+    const nodes = [];
+    let key = String(this.looksVersion);
+    for (const n2 of this.nodes) {
+      const s = this.springNodes.get(n2.id);
+      if (!s || s.targetOpacity * (this.nodeAlpha ? this.nodeAlpha(n2.id) : 1) < 0.05) continue;
+      nodes.push({ n: n2, x: s.targetX, y: s.targetY });
+      key += `;${n2.id},${Math.round(s.targetX * 4)},${Math.round(s.targetY * 4)}`;
+    }
+    const state = { key, groups: this.groups, captions: this.captions, labels: this.labelPlacement };
+    if (Object.keys(state).some((k) => state[k] !== this._areas?.[k])) this._areas = { ...state, of: /* @__PURE__ */ new Map(), todo: [...this.groups] };
+    const { of, todo } = this._areas;
+    if (!todo) return of;
+    for (const q of nodes) {
+      const { n: n2, x, y } = q, k = this.lookOf(n2), lp = this.labelPlacement.get(n2.id);
+      const add = (x02, y02, x12, y12) => q.boxes.push({ x: (x02 + x12) / 2, y: (y02 + y12) / 2, hw: (x12 - x02) / 2, hh: (y12 - y02) / 2, rr: 0 });
+      q.boxes = [{ x, y, hw: k.hw, hh: k.hh, rr: k.rr }];
+      if (k.foot) add(x - k.foot.w / 2, y + k.hh, x + k.foot.w / 2, y + k.hh + k.foot.h);
+      if (lp?.box && !lp.inside) add(lp.box.x0, lp.box.y0, lp.box.x1, lp.box.y1);
+      if (n2.chips?.length && (this.chipsFor === "all" || this.chipsFor === "focus" && n2.id === this.centerId)) for (const b of this.chipOffsets(n2)) add(x + b.x, y + b.y, x + b.x + b.w, y + b.y + b.h);
+    }
+    while (todo.length) {
+      if (steps-- < 1) return null;
+      const g = todo.shift(), set = new Set(g.members), own = [], others = [];
+      for (const { n: n2, boxes } of nodes) {
+        const is = belongs(n2, set);
+        if (is) own.push(boxes[0]);
+        else if (is === false) others.push(...boxes);
+      }
+      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own: own2, rings: rings2 }) => ({ own: new Set(own2), rings: rings2, curves: rings2.map(roundCorners), at: null })));
+    }
+    const spots = this.groups.flatMap((g) => g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank })) : []);
+    const taken = [...this.captions, ...nodes.flatMap((q) => q.boxes)];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const { boxes } of nodes) for (const b of boxes) {
+      x0 = Math.min(x0, b.x - b.hw - 12);
+      y0 = Math.min(y0, b.y - b.hh - 26);
+      x1 = Math.max(x1, b.x + b.hw + 12);
+      y1 = Math.max(y1, b.y + b.hh + 12);
+    }
+    for (const { g, area, rank } of spots.sort((a, b) => a.rank - b.rank)) {
+      const rate = ({ x, y, hw }) => {
+        let r = (x - hw < x0 || x + hw > x1 || y - 7 < y0 - 12 || y + 7 > y1 ? 8 : 0) + (y - 7 < y0 ? 2 : 0), mine = Infinity, other = Infinity;
+        if (spots.some((s) => s.g !== g && [-hw, 0, hw].some((dx) => inside(s.area.rings[0], x + dx, y)))) r += 4;
+        for (const { boxes: [o] } of nodes) {
+          const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw), Math.max(0, Math.abs(y - o.y) - 7 - o.hh));
+          if (area.own.has(o)) mine = Math.min(mine, d);
+          else other = Math.min(other, d);
+        }
+        if (mine > other) r += 1;
+        return rank && r ? Infinity : r;
+      };
+      area.at = hullLabelSpot(convexHull(area.rings[0]), this.measure(String(g.label), `600 11px ${this.theme.font}`), taken, rate, !rank);
+      if (area.at) taken.push({ ...area.at, hh: 7 });
+    }
+    this._areas.todo = null;
+    return of;
   }
   _drawHulls(ctx) {
     if (!this.groups || !this.groups.length) return;
@@ -3681,16 +3898,16 @@ var Renderer = class {
       const color = h.group.color ?? theme.hullColor ?? theme.accent ?? "#0d9488";
       ctx.save();
       ctx.beginPath();
-      traceSmooth(ctx, h.poly);
+      for (const curve of h.curves) traceCurve(ctx, curve);
       ctx.globalAlpha = a * h.alpha;
       ctx.fillStyle = color;
-      ctx.fill();
+      ctx.fill("evenodd");
       ctx.globalAlpha = Math.min(1, a * 3) * h.alpha;
       ctx.strokeStyle = color;
       ctx.lineWidth = 1;
       ctx.setLineDash([]);
       ctx.stroke();
-      if (h.group.label && this._scale >= this.perf.labelMinScale) {
+      if (h.at && this._scale >= this.perf.labelMinScale) {
         ctx.globalAlpha = Math.min(1, 0.95 * h.alpha);
         ctx.fillStyle = color;
         ctx.font = `600 11px ${theme.font}`;
@@ -3925,10 +4142,10 @@ var Renderer = class {
     const ha = theme.hullAlpha ?? 0.08;
     for (const h of this.hullShapes()) {
       scene.hulls.push({
-        d: smoothPathD(h.poly),
+        d: h.curves.map(curveD).join(""),
         color: h.group.color ?? theme.hullColor ?? theme.accent,
         alpha: ha * h.alpha,
-        label: h.group.label,
+        label: h.at ? h.group.label : void 0,
         lx: h.at?.x,
         ly: h.at ? h.at.y + 7 : 0
       });
@@ -5488,7 +5705,7 @@ function placeCaptions(sectors2, targets, shapes, o) {
       for (const v of [-1, 1]) spots.push({ x: s.x + v * (s.hw + hw + 7), y: s.y, out: v * ux, shift: 0 });
       for (const p of spots) {
         const at = { x: p.x, y: p.y, hw, hh, rr: 0 };
-        if (solid.some((q) => q !== s && gapBetween(at, q) < 4) || placed.some((q) => gapBetween(at, q) < 7) || o.taken?.some((q) => gapBetween(at, q) < 4)) continue;
+        if (solid.some((q) => q !== s && gapBetween(at, q) < 4) || placed.some((q) => gapBetween(at, q) < 7)) continue;
         const over = Math.max(0, x0 - (p.x - hw)) + Math.max(0, p.x + hw - x1) + Math.max(0, y0 - (p.y - hh)) + Math.max(0, p.y + hh - y1);
         const cost = (1 - p.out) * 34 + (max - far(s)) * 0.22 + p.shift * 12 + over * 0.6;
         if (!best || cost < best.cost) best = { cost, at };
@@ -6170,7 +6387,7 @@ function hitRadius(node, isCenter, isTouch) {
 }
 
 // src/index.js
-var VERSION = "0.3.0";
+var VERSION = "0.3.1";
 var EDGE_TOL_MOUSE = 6;
 var EDGE_TOL_TOUCH = 14;
 var DRAG_MOUSE = 4;
@@ -6946,7 +7163,6 @@ var MondoGraph = class {
     if (!labels || !res.sectors) return;
     const r = this._renderer, textOf = typeof labels === "function" ? labels : (f2) => labels[f2];
     r.captions = placeCaptions(res.sectors, this._targets, shapes, {
-      taken: this._groupLabelSpots(),
       cx: W / 2,
       cy: H / 2,
       sx: stretch.x,
@@ -6957,16 +7173,6 @@ var MondoGraph = class {
         return t ? { t: String(t), w: r.measure(String(t), `700 11.5px ${this._theme.font}`) } : null;
       }
     });
-  }
-  /** Where the names of the groups will stand once the nodes have arrived. */
-  _groupLabelSpots() {
-    const r = this._renderer, out = [];
-    for (const g of this._scene.groups) {
-      if (!g.label) continue;
-      const circles = g.members.filter((id) => this._sceneNodeById.has(id) && this._targets.has(id)).flatMap((id) => outlineCircles({ ...this._targets.get(id), ...pickBox(r.lookOf(this._sceneNodeById.get(id))) }));
-      if (circles.length) out.push({ ...hullLabelSpot(hullPolygon(circles, g.padding ?? 12), r.measure(String(g.label), `600 11px ${this._theme.font}`)), hh: 7, rr: 0 });
-    }
-    return out;
   }
   _buildScene(graph) {
     const res = this._layoutResult;
@@ -7896,7 +8102,6 @@ var MondoGraph = class {
     for (const [type, fn, o] of this._bound) this._renderer.canvas.removeEventListener(type, fn, o);
   }
 };
-var pickBox = ({ hw, hh, rr }) => ({ hw, hh, rr });
 function percentFormat(locale) {
   try {
     const f2 = new Intl.NumberFormat(locale ?? "en", { style: "percent", maximumFractionDigits: 1 });
