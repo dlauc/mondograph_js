@@ -916,6 +916,7 @@ test('no name is shaded as another language’s, in any view of the names demo',
       const box = { x: a.at.x, y: a.at.y, hw: a.at.hw, hh: 5, rr: 0 };
       assert.ok(!names.some(o => gapBetween(o, box) < 0), `${id} ${W}x${H}: ${a.group.label} lies on a name`);
       assert.ok(!areas.some(b => b.group !== a.group && inside(b.rings[0], a.at.x, a.at.y)), `${id} ${W}x${H}: ${a.group.label} stands in another area`);
+      assert.ok(!a.rings[0].some(([x, y]) => Math.abs(x - box.x) < box.hw && Math.abs(y - box.y) < box.hh), `${id} ${W}x${H}: the outline runs through ${a.group.label}`);
     }
     g.destroy();
   }
@@ -933,8 +934,23 @@ test('areas come in as their members arrive, and an export shows them where they
   assert.deepEqual(mid, r.snapshotScene({}).hulls);
 });
 
+test('an export from any moment of a movement is complete, and leaves the movement as it is', () => {
+  const start = now, groups = [{ id: 'g', label: 'Group', members: ['n1', 'n2', 'n3', 'n4'] }, { id: 'h', label: 'Other', members: ['n8', 'n9'] }];
+  for (const layout of ['rings', 'sectors', 'similarity', 'layered']) {
+    const film = (ask) => {
+      now = start;
+      const { g } = make({ layout, data: { ...STAR, groups }, centerId: 'n0' }), r = g.renderer, places = [], hulls = [];
+      const shoot = () => { for (let n = 0; frames.length && n < 60; n++) { frames.shift()(now += 16.7); places.push([...r.springNodes.values()].map(s => [s.x, s.y, s.vx, s.vy, s.opacity])); if (ask) hulls.push(r.snapshotScene({}).hulls); } };
+      shoot(); rest(); if (ask) { const still = r.snapshotScene({}).hulls; assert.ok(still.every(h => h.alpha > 0 && h.label)); for (const h of hulls.splice(0)) assert.deepEqual(h, still, `${layout}, just made`); }
+      g.setCenter('n7'); shoot(); rest(); if (ask) { const still = r.snapshotScene({}).hulls; for (const h of hulls) assert.deepEqual(h, still, `${layout}, on the way`); }
+      g.destroy(); return places;
+    };
+    assert.deepEqual(film(true), film(false), layout);
+  }
+});
+
 test('a large scene leaves the areas out while it moves', () => {
-  const big = { nodes: Array.from({ length: 200 }, (_, i) => ({ id: `n${i}`, label: `Name ${i}` })), edges: Array.from({ length: 199 }, (_, i) => ({ id: `e${i}`, from: 'n0', to: `n${i + 1}`, family: `F${2 + (i % 5)}` })), groups: [0, 1, 2].map(k => ({ id: `g${k}`, members: Array.from({ length: 30 }, (_, i) => `n${1 + k + i * 5}`) })) };
+  const big = { nodes: Array.from({ length: 200 }, (_, i) => ({ id: `n${i}`, label: `Name ${i}` })), edges: Array.from({ length: 199 }, (_, i) => ({ id: `e${i}`, from: 'n0', to: `n${i + 1}`, family: `F${2 + (i % 5)}` })), groups: [0, 1, 2].map(k => ({ id: `g${k}`, label: `Group ${k}`, members: Array.from({ length: 30 }, (_, i) => `n${1 + k * 7 + i * 6}`) })) };
   const { g } = make({ data: big, centerId: 'n0', layout: 'sectors' }), r = g.renderer; rest();
   assert.deepEqual(misplaced(g), []);
   let drawn = 0, done = 0; const draw = r._drawHulls, set = r._groupAreas, ready = [];
@@ -944,6 +960,30 @@ test('a large scene leaves the areas out while it moves', () => {
   assert.ok(drawn > 0, 'and shows them at rest');
   assert.ok(ready.every(Boolean) && done === 1, 'worked out on the way, one group per frame');
   assert.deepEqual(misplaced(g), []);
+  const spots = () => r.hullShapes().map(h => h.at), onTheWay = spots(); r._areas = null;
+  assert.deepEqual(onTheWay, spots(), 'and named as if worked out at once');
+  assert.ok(onTheWay.filter(Boolean).length > 3, 'some of the smaller areas too');
+});
+
+/** `n` names round one, in `k` groups that stand scattered among each other. */
+const scattered = (n, k) => ({ nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, label: `Name ${i}` })), edges: Array.from({ length: n - 1 }, (_, i) => ({ id: `e${i}`, from: 'n0', to: `n${i + 1}`, family: `F${2 + (i % 5)}` })), groups: Array.from({ length: k }, (_, g) => ({ id: `g${g}`, label: `Group ${g}`, members: Array.from({ length: n }, (_, i) => i).filter(i => (i * 7 + Math.floor(i / 3)) % k === g).map(i => `n${i}`) })) });
+
+test('in a large scene the areas come back once, also if the reader takes hold of it on the way', () => {
+  const { g } = make({ layout: 'sectors', theme: 'names', data: scattered(200, 3), centerId: 'n0' }, 1100, 760), r = g.renderer; rest();
+  let shown = true; const draw = r._drawBase, film = [];
+  r._drawBase = function (ctx, clip, lod) { shown = !lod; draw.call(this, ctx, clip, lod); };
+  g.setCenter('n4');
+  for (let i = 0; i < 300; i++) { r.interacting = i % 20 < 12; if (i % 20 === 12) r.invalidateOverlay(); if (frames.length) frames.shift()(now += 16.7); film.push(+shown); }      // as a wheel does, notch by notch
+  assert.match(film.join(''), /^0+1+$/);
+});
+
+test('the labels of many areas are placed without going through every outline each time', () => {
+  const { g } = make({ layout: 'sectors', theme: 'names', data: scattered(400, 8), centerId: 'n0' }, 1100, 760), r = g.renderer; rest();
+  r._areas = null; while ((r._areas?.todo.length ?? 2) > 1) r._groupAreas(1);      // all but the last group, then the labels
+  let reads = 0, points = 0;
+  for (const a of [...r._areas.of.values()].flat()) { points += a.rings[0].length; a.rings[0] = new Proxy(a.rings[0], { get(t, k) { reads++; return t[k]; } }); }
+  r._groupAreas();
+  assert.ok(points > 3000 && reads < 40 * points, `${reads} times, of ${points} points`);
 });
 
 test('a "+N" stands in an area only if all it hides belongs there', () => {
@@ -1051,6 +1091,48 @@ test('the name of a group: in sight, at the largest of its areas first, at a sma
   g = placed([['a', 0, 0], ['b', 110, 0], ...wall, ['small', 640, 0], ...round], [{ id: 'g', label: 'First', members: ['a', 'b', 'small'] }]); r = g.renderer; rest();
   const areas = r.hullShapes();
   assert.equal(areas.length, 2); assert.ok(areas[0].at); assert.equal(areas[1].at, null);
+});
+
+test('the label of the topmost area stands right above it, whatever its padding', () => {
+  for (const padding of [undefined, 0, 8, 16, 20, 30]) for (const n of [6, 9, 13]) {
+    const { g } = make({ layout: 'sectors', theme: 'names', data: { nodes: STAR.nodes.slice(0, n), edges: STAR.edges.slice(0, n - 1), groups: [{ id: 'g', label: 'Group', padding, members: STAR.nodes.slice(0, n).map(x => x.id) }] }, centerId: 'n0' }); rest();
+    const [h] = g.renderer.hullShapes(), top = Math.min(...h.rings[0].map(p => p[1]));
+    assert.ok(h.at.y + 7 < top, `padding ${padding}, ${n} names: at ${h.at.y}, the area begins at ${top}`);
+    g.destroy();
+  }
+  const { g } = make({ layout: 'family', theme: 'genealogy', data: { ...LINE, groups: [{ id: 'g', label: 'Born before 1900', members: ['f', 'ff', 'fff', 'ffm', 'mm'] }] }, centerId: 'me' }, 390, 700); rest();
+  const { at } = g.renderer.hullShapes()[0], { panX, scale } = g.view;
+  assert.ok((at.x - at.hw) * scale + panX > 0 && (at.x + at.hw) * scale + panX < 390, 'and on a phone within the window');
+});
+
+test('a label lies over something else only if no area of the group has a free place', () => {
+  // two names in a crowd, where no label fits, and one that stands alone
+  const crowd = []; for (let y = -132; y <= 132; y += 33) for (let x = -308; x <= 418; x += 66) if (y || x < -30 || x > 140) crowd.push([`s${crowd.length}`, x, y]);
+  const areas = (members) => { const g = placed([['a', 22, 0], ['b', 88, 0], ...crowd, ['alone', 900, 0]], [{ id: 'g', label: 'First', members }]); rest(); return g.renderer.hullShapes(); };
+  const [two, one] = areas(['a', 'b', 'alone']);
+  assert.equal(two.own.size, 2); assert.equal(two.at, null); assert.ok(one.at, 'only the free one');
+  assert.ok(areas(['a', 'b'])[0].at, 'better there than nowhere');
+});
+
+test('an area whose names a filter fades is faint too, but one label of the group stays readable', () => {
+  const wall = Array.from({ length: 9 }, (_, i) => [`w${i}`, 330, 40 * i - 160]), g = placed([...wall, ['a', 0, 0], ['b', 110, 0], ['c', 640, 0]], [{ id: 'g', label: 'First', members: ['a', 'b', 'c'] }]), r = g.renderer; rest();
+  const labels = () => (g.toSVG().match(/<text[^>]*>First</g) ?? []).map(t => +(t.match(/fill-opacity="([\d.]+)"/)?.[1] ?? 1)), of = () => r.hullShapes().map(h => [h.own.size, h.alpha > 0.9, h.labelAlpha > 0.9]);
+  assert.deepEqual(of(), [[2, true, true], [1, true, true]]); assert.deepEqual(labels(), [1, 1]);
+  g.setFilter({ node: n => n.id !== 'c' }); rest();
+  assert.deepEqual(of(), [[2, true, true], [1, false, false]]); assert.ok(labels()[0] === 1 && labels()[1] < 0.5);
+  g.setFilter({ node: n => n.id !== 'a' && n.id !== 'b' }); rest();
+  assert.deepEqual(of(), [[2, false, false], [1, true, true]]); assert.ok(labels()[0] < 0.5 && labels()[1] === 1);
+  g.setFilter(null); rest(); assert.deepEqual(labels(), [1, 1]);
+});
+
+test('areas keep their shape when a phone’s address bar comes and goes', () => {
+  coarse = true;
+  try {
+    const { g, el } = make({ layout: 'sectors', perf: { widenMaxNodes: 0 }, data: { ...STAR, groups: [{ id: 'g', label: 'Group', members: ['n1', 'n2', 'n3', 'n5', 'n8'] }] }, centerId: 'n0' }, 390, 760), r = g.renderer; rest();
+    assert.ok([...r.labelPlacement.values()].some(p => p.box && !p.inside), 'some names stand beside or below their discs');
+    const shape = () => { const c = g.positionOf('n0'); return r.hullShapes().map(h => h.rings.map(q => q.map(([x, y]) => [Math.round(x - c.x), Math.round(y - c.y)]))); }, was = shape();
+    for (const H of [704, 760]) { resize(g, el, 390, H, true); rest(); assert.deepEqual(shape(), was, `${H} px`); }
+  } finally { coarse = false; }
 });
 
 test('areas and the marks of a layout: a card shown again belongs, a button is in nobody’s way', () => {

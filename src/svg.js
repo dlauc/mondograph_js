@@ -11,7 +11,7 @@ const f = (v) => Math.round(v * 10) / 10;
 
 /**
  * @param {{W:number, H:number, background:string, font:string,
- *   hulls:Array<{d:string, color:string, alpha:number, label?:string, lx?:number, ly?:number}>,
+ *   hulls:Array<{d:string, color:string, alpha:number, label?:string, labelAlpha?:number, lx?:number, ly?:number}>,
  *   edges:Array<{x1,y1,x2,y2, d?:string, mx?,my?,ux?,uy?, stroke, width, dash:number[], alpha, arrow?:boolean, strike?:boolean, uncertain?:boolean, label?:string}>,
  *     (`d` is the path of a routed edge; without it the edge is a straight line)
  *   captions?:Array<{x,y,t,fill}>,
@@ -29,7 +29,7 @@ export function sceneToSVG(scene) {
   out.push('<g class="mg-hulls">');
   for (const h of scene.hulls ?? []) {
     out.push(`<path d="${h.d}" fill="${escapeXml(h.color)}" fill-opacity="${f(h.alpha)}" fill-rule="evenodd" stroke="${escapeXml(h.color)}" stroke-opacity="${f(Math.min(1, h.alpha * 3))}" stroke-width="1"/>`);
-    if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(h.color)}">${escapeXml(h.label)}</text>`);
+    if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(h.color)}"${h.labelAlpha < 1 ? ` fill-opacity="${f(h.labelAlpha)}"` : ''}>${escapeXml(h.label)}</text>`);
   }
   out.push('</g>');
 

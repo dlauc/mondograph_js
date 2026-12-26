@@ -53,12 +53,6 @@ const ROUND = 26;     // how softly it bends round them; what is narrower than h
 const REACH = 60;     // how far it stretches from its members in a crowd
 const FAR = 1e4;
 
-/** How far (px, py) is from an outline {x, y, hw, hh, rr}; negative inside. */
-function distance(o, px, py) {
-  const dx = Math.abs(px - o.x) - o.hw + o.rr, dy = Math.abs(py - o.y) - o.hh + o.rr;
-  return (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o.rr;
-}
-
 /** The smaller of two distances, rounded off over k px where they meet. */
 function soft(a, b, k) {
   const h = k - Math.abs(a - b);
@@ -107,13 +101,21 @@ export function groupAreas(own, others, pad = 12, tight = false, mates = []) {
   const left = x0 - 1.5 * cell, top = y0 - 1.5 * cell, w = Math.ceil((x1 - left) / cell) + 3, h = Math.ceil((y1 - top) / cell) + 3;
   const member = new Float32Array(w * h).fill(FAR), other = new Float32Array(w * h).fill(FAR), edge = new Float32Array(w * h).fill(FAR);
   const crowd = tight || strangers.length > 2 * own.length;
-  const near = (o, r, put) => {
+  // How far each point within r px of an outline is from it (negative inside); the nearest counts, and for the others also a line rounded off where they meet.
+  const near = (o, r, nearest, line) => {
     const i0 = Math.max(0, Math.floor((o.x - o.hw - r - left) / cell)), i1 = Math.min(w - 1, Math.ceil((o.x + o.hw + r - left) / cell));
     const j0 = Math.max(0, Math.floor((o.y - o.hh - r - top) / cell)), j1 = Math.min(h - 1, Math.ceil((o.y + o.hh + r - top) / cell));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) put(j * w + i, distance(o, left + i * cell, top + j * cell));
+    for (let j = j0; j <= j1; j++) {
+      const dy = Math.abs(top + j * cell - o.y) - o.hh + o.rr;
+      for (let i = i0, k = j * w + i0; i <= i1; i++, k++) {
+        const dx = Math.abs(left + i * cell - o.x) - o.hw + o.rr, d = (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o.rr;
+        if (d < nearest[k]) nearest[k] = d;
+        if (line) line[k] = soft(line[k], d - CLEAR, ROUND);
+      }
+    }
   };
-  for (const o of among) near(o, CLEAR + ROUND, (k, d) => { if (d < other[k]) other[k] = d; edge[k] = soft(edge[k], d - CLEAR, ROUND); });
-  for (const o of own) near(o, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, (k, d) => { if (d < member[k]) member[k] = d; });
+  for (const o of among) near(o, CLEAR + ROUND, other, edge);
+  for (const o of own) near(o, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, member);
   // Along each row, from where to where the sides of the hull are too far off to matter.
   const from = new Float32Array(h).fill(-Infinity), to = new Float32Array(h).fill(Infinity);
   for (let j = 0; j < h; j++) for (let s = 0; s < sides.length; s += 4) {
@@ -157,6 +159,13 @@ export function inside(ring, x, y) {
     if ((ay > y) !== (by > y) && x < ((ring[j][0] - ring[i][0]) * (y - ay)) / (by - ay) + ring[i][0]) odd = !odd;
   }
   return odd;
+}
+
+/** The box round a line of points. */
+export function extent(line) {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const [x, y] of line) { b.x0 = Math.min(b.x0, x); b.y0 = Math.min(b.y0, y); b.x1 = Math.max(b.x1, x); b.y1 = Math.max(b.y1, y); }
+  return b;
 }
 
 /** The closed lines along which a grid of numbers passes zero (marching squares). */
@@ -217,32 +226,28 @@ export function curveD(curve) {
 /**
  * Where a hull's label goes: just outside the outline, as high up as there is
  * room for it.
- * @param {Array<[number,number]>} poly  convex
+ * @param {Array<[number,number]>} poly  as convexHull() gives it
  * @param {number} w  text width
  * @param {Array<{x,y,hw,hh}>} taken  boxes to stay clear of
  * @param {(spot:{x,y,hw}) => number} [rate]  how good a free place is otherwise: 0 is best, Infinity will not do
- * @param {boolean} [must]  without any place it stands at the top, over something else; false: then there is none
  * @returns {{x:number, y:number, hw:number}|null}
  */
-export function hullLabelSpot(poly, w, taken = [], rate = () => 0, must = true) {
-  const hw = w / 2, hh = 7;
-  const cx = poly.reduce((s, p) => s + p[0], 0) / poly.length, cy = poly.reduce((s, p) => s + p[1], 0) / poly.length;
-  let best = null, least = Infinity, top = null, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const [x, y] of poly) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+export function hullLabelSpot(poly, w, taken = [], rate = () => 0) {
+  const hw = w / 2, hh = 7, { x0, y0, x1, y1 } = extent(poly);
   const near = taken.filter(b => b.x + b.hw > x0 - w - 12 && b.x - b.hw < x1 + w + 12 && b.y + b.hh > y0 - 28 && b.y - b.hh < y1 + 28);
-  const line = poly.flatMap((p, i) => {          // its corners, and points along its long sides
-    const q = poly[(i + 1) % poly.length], n = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 80) || 1;
-    return Array.from({ length: n }, (_, j) => [p[0] + ((q[0] - p[0]) * j) / n, p[1] + ((q[1] - p[1]) * j) / n]);
-  });
-  for (const [x, y] of line) {
-    const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
-    const out = Math.min(hw / Math.max(1e-6, Math.abs(ux)), hh / Math.max(1e-6, Math.abs(uy))) + 4;
-    const at = { x: x + ux * out, y: y + uy * out, hw };
-    if (!top || at.y < top.y) top = at;
-    if (least === 0 && at.y >= best.y) continue;
+  // Points along the sides (the middle of each, then to its left and right) and the corners, each with a direction outwards
+  // that keeps a label clear of the whole hull. Those right above and below come first.
+  const sides = poly.map((p, i) => { const q = poly[(i + 1) % poly.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return { p, q, l, ux: (q[1] - p[1]) / l, uy: (p[0] - q[0]) / l }; });
+  const line = sides.flatMap(({ p, q, l, ux, uy }) => { const n = Math.ceil(l / 160); return Array.from({ length: l < 12 ? 0 : 2 * n - 1 }, (_, j) => { const t = 0.5 + (j % 2 ? -1 : 1) * Math.ceil(j / 2) / (2 * n); return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, ux, uy]; }); });
+  sides.forEach((s, i) => { const r = sides[(i || sides.length) - 1], up = s.ux * r.ux < 0 ? { ux: 0, uy: Math.sign(s.uy + r.uy) } : Math.abs(r.ux) < Math.abs(s.ux) ? r : s; line.push([...s.p, up.ux, up.uy]); });
+  const steep = Math.max(8, hw / 8), aside = (u) => Math.max(-1, Math.min(1, steep * u));      // its middle right above or beside the point, else its corner next to it
+  let best = null, least = Infinity;
+  for (const [x, y, ux, uy] of line.sort((a, b) => Math.abs(a[2]) - Math.abs(b[2]))) {
+    const at = { x: x + 4 * ux + hw * aside(ux), y: y + 4 * uy + hh * aside(uy), hw };
+    if (least === 0 && at.y > best.y - 4) continue;                  // hardly any higher: the first will do
     if (near.some(b => Math.abs(b.x - at.x) < b.hw + hw + 4 && Math.abs(b.y - at.y) < b.hh + hh + 2)) continue;
     const r = rate(at);
-    if (r < least || (r === least && best && at.y < best.y)) { best = at; least = r; }
+    if (r < least || (r === least && best && at.y < best.y - 4)) { best = at; least = r; }
   }
-  return best ?? (must ? top : null);
+  return best;
 }

@@ -2499,7 +2499,7 @@ function sceneToSVG(scene) {
   out.push('<g class="mg-hulls">');
   for (const h of scene.hulls ?? []) {
     out.push(`<path d="${h.d}" fill="${escapeXml(h.color)}" fill-opacity="${f(h.alpha)}" fill-rule="evenodd" stroke="${escapeXml(h.color)}" stroke-opacity="${f(Math.min(1, h.alpha * 3))}" stroke-width="1"/>`);
-    if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(h.color)}">${escapeXml(h.label)}</text>`);
+    if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(h.color)}"${h.labelAlpha < 1 ? ` fill-opacity="${f(h.labelAlpha)}"` : ""}>${escapeXml(h.label)}</text>`);
   }
   out.push("</g>");
   out.push('<g class="mg-edges">');
@@ -2812,10 +2812,6 @@ var CLEAR = 5;
 var ROUND = 26;
 var REACH = 60;
 var FAR = 1e4;
-function distance(o, px, py) {
-  const dx = Math.abs(px - o.x) - o.hw + o.rr, dy = Math.abs(py - o.y) - o.hh + o.rr;
-  return (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o.rr;
-}
 function soft2(a, b, k) {
   const h = k - Math.abs(a - b);
   return Math.min(a, b) - (h > 0 ? h * h / (4 * k) : 0);
@@ -2849,18 +2845,20 @@ function groupAreas(own, others, pad = 12, tight = false, mates = []) {
   const left = x0 - 1.5 * cell, top = y0 - 1.5 * cell, w = Math.ceil((x1 - left) / cell) + 3, h = Math.ceil((y1 - top) / cell) + 3;
   const member = new Float32Array(w * h).fill(FAR), other = new Float32Array(w * h).fill(FAR), edge = new Float32Array(w * h).fill(FAR);
   const crowd = tight || strangers.length > 2 * own.length;
-  const near = (o, r, put) => {
+  const near = (o, r, nearest, line) => {
     const i0 = Math.max(0, Math.floor((o.x - o.hw - r - left) / cell)), i1 = Math.min(w - 1, Math.ceil((o.x + o.hw + r - left) / cell));
     const j0 = Math.max(0, Math.floor((o.y - o.hh - r - top) / cell)), j1 = Math.min(h - 1, Math.ceil((o.y + o.hh + r - top) / cell));
-    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) put(j * w + i, distance(o, left + i * cell, top + j * cell));
+    for (let j = j0; j <= j1; j++) {
+      const dy = Math.abs(top + j * cell - o.y) - o.hh + o.rr;
+      for (let i = i0, k = j * w + i0; i <= i1; i++, k++) {
+        const dx = Math.abs(left + i * cell - o.x) - o.hw + o.rr, d = (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o.rr;
+        if (d < nearest[k]) nearest[k] = d;
+        if (line) line[k] = soft2(line[k], d - CLEAR, ROUND);
+      }
+    }
   };
-  for (const o of among) near(o, CLEAR + ROUND, (k, d) => {
-    if (d < other[k]) other[k] = d;
-    edge[k] = soft2(edge[k], d - CLEAR, ROUND);
-  });
-  for (const o of own) near(o, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, (k, d) => {
-    if (d < member[k]) member[k] = d;
-  });
+  for (const o of among) near(o, CLEAR + ROUND, other, edge);
+  for (const o of own) near(o, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, member);
   const from = new Float32Array(h).fill(-Infinity), to = new Float32Array(h).fill(Infinity);
   for (let j = 0; j < h; j++) for (let s = 0; s < sides.length; s += 4) {
     const uy = sides[s + 3], c = sides[s + 2] * (top + j * cell - sides[s + 1]) + uy * sides[s] - ROUND;
@@ -2918,6 +2916,16 @@ function inside(ring, x, y) {
     if (ay > y !== by > y && x < (ring[j][0] - ring[i][0]) * (y - ay) / (by - ay) + ring[i][0]) odd = !odd;
   }
   return odd;
+}
+function extent(line) {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const [x, y] of line) {
+    b.x0 = Math.min(b.x0, x);
+    b.y0 = Math.min(b.y0, y);
+    b.x1 = Math.max(b.x1, x);
+    b.y1 = Math.max(b.y1, y);
+  }
+  return b;
 }
 function outlines(D, w, h) {
   const next = new Int32Array(w * h * 2).fill(-1), starts = [], out = [];
@@ -2987,35 +2995,37 @@ function curveD(curve) {
   }
   return d && `${d}Z`;
 }
-function hullLabelSpot(poly, w, taken = [], rate = () => 0, must = true) {
-  const hw = w / 2, hh = 7;
-  const cx = poly.reduce((s, p) => s + p[0], 0) / poly.length, cy = poly.reduce((s, p) => s + p[1], 0) / poly.length;
-  let best = null, least = Infinity, top = null, x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const [x, y] of poly) {
-    x0 = Math.min(x0, x);
-    y0 = Math.min(y0, y);
-    x1 = Math.max(x1, x);
-    y1 = Math.max(y1, y);
-  }
+function hullLabelSpot(poly, w, taken = [], rate = () => 0) {
+  const hw = w / 2, hh = 7, { x0, y0, x1, y1 } = extent(poly);
   const near = taken.filter((b) => b.x + b.hw > x0 - w - 12 && b.x - b.hw < x1 + w + 12 && b.y + b.hh > y0 - 28 && b.y - b.hh < y1 + 28);
-  const line = poly.flatMap((p, i) => {
-    const q = poly[(i + 1) % poly.length], n2 = Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 80) || 1;
-    return Array.from({ length: n2 }, (_, j) => [p[0] + (q[0] - p[0]) * j / n2, p[1] + (q[1] - p[1]) * j / n2]);
+  const sides = poly.map((p, i) => {
+    const q = poly[(i + 1) % poly.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+    return { p, q, l, ux: (q[1] - p[1]) / l, uy: (p[0] - q[0]) / l };
   });
-  for (const [x, y] of line) {
-    const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy) || 1, ux = dx / d, uy = dy / d;
-    const out = Math.min(hw / Math.max(1e-6, Math.abs(ux)), hh / Math.max(1e-6, Math.abs(uy))) + 4;
-    const at = { x: x + ux * out, y: y + uy * out, hw };
-    if (!top || at.y < top.y) top = at;
-    if (least === 0 && at.y >= best.y) continue;
+  const line = sides.flatMap(({ p, q, l, ux, uy }) => {
+    const n2 = Math.ceil(l / 160);
+    return Array.from({ length: l < 12 ? 0 : 2 * n2 - 1 }, (_, j) => {
+      const t = 0.5 + (j % 2 ? -1 : 1) * Math.ceil(j / 2) / (2 * n2);
+      return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t, ux, uy];
+    });
+  });
+  sides.forEach((s, i) => {
+    const r = sides[(i || sides.length) - 1], up = s.ux * r.ux < 0 ? { ux: 0, uy: Math.sign(s.uy + r.uy) } : Math.abs(r.ux) < Math.abs(s.ux) ? r : s;
+    line.push([...s.p, up.ux, up.uy]);
+  });
+  const steep = Math.max(8, hw / 8), aside = (u) => Math.max(-1, Math.min(1, steep * u));
+  let best = null, least = Infinity;
+  for (const [x, y, ux, uy] of line.sort((a, b) => Math.abs(a[2]) - Math.abs(b[2]))) {
+    const at = { x: x + 4 * ux + hw * aside(ux), y: y + 4 * uy + hh * aside(uy), hw };
+    if (least === 0 && at.y > best.y - 4) continue;
     if (near.some((b) => Math.abs(b.x - at.x) < b.hw + hw + 4 && Math.abs(b.y - at.y) < b.hh + hh + 2)) continue;
     const r = rate(at);
-    if (r < least || r === least && best && at.y < best.y) {
+    if (r < least || r === least && best && at.y < best.y - 4) {
       best = at;
       least = r;
     }
   }
-  return best ?? (must ? top : null);
+  return best;
 }
 
 // src/view.js
@@ -3343,7 +3353,7 @@ var Renderer = class {
           moving = true;
         }
       }
-    } else if (this.interacting && this._settled()) {
+    } else if (this.interacting && this.nodes.length <= this.perf.floatMaxNodes && this._settled()) {
       for (const s of this.springNodes.values()) {
         s.vx = 0;
         s.vy = 0;
@@ -3824,13 +3834,15 @@ var Renderer = class {
       alpha *= Math.max(0, Math.min(1, (40 - far) / 32));
       if (alpha < 0.01) continue;
       areas ?? (areas = this._groupAreas());
-      for (const a of areas.get(g.id) ?? []) out.push({ group: g, ...a, alpha });
+      const mine = (areas.get(g.id) ?? []).map((a) => ({ group: g, ...a, alpha: Math.min(alpha, Math.max(...Array.from(a.own, (id) => this.nodeState.get(id)?.opacity ?? 0))) }));
+      const main = mine.find((a) => a.at && a.alpha === alpha) ?? mine.find((a) => a.at);
+      for (const a of mine) out.push({ ...a, labelAlpha: a === main ? alpha : a.alpha });
     }
     return out;
   }
   /**
    * The areas of each group and the places of their labels; kept until a node, a name or a heading stands elsewhere.
-   * With `steps`, only that many groups at a time, and null until the last one is done.
+   * With `steps`, only that many groups at a time, then the labels, and null until all is done.
    */
   _groupAreas(steps = Infinity) {
     const nodes = [];
@@ -3848,7 +3860,7 @@ var Renderer = class {
     for (const q of nodes) {
       const { n: n2, x, y } = q, k = this.lookOf(n2), lp = this.labelPlacement.get(n2.id);
       const add = (x02, y02, x12, y12) => q.boxes.push({ x: (x02 + x12) / 2, y: (y02 + y12) / 2, hw: (x12 - x02) / 2, hh: (y12 - y02) / 2, rr: 0 });
-      q.boxes = [{ x, y, hw: k.hw, hh: k.hh, rr: k.rr }];
+      q.boxes = [{ id: n2.id, x, y, hw: k.hw, hh: k.hh, rr: k.rr }];
       if (k.foot) add(x - k.foot.w / 2, y + k.hh, x + k.foot.w / 2, y + k.hh + k.foot.h);
       if (lp?.box && !lp.inside) add(lp.box.x0, lp.box.y0, lp.box.x1, lp.box.y1);
       if (n2.chips?.length && (this.chipsFor === "all" || this.chipsFor === "focus" && n2.id === this.centerId)) for (const b of this.chipOffsets(n2)) add(x + b.x, y + b.y, x + b.x + b.w, y + b.y + b.h);
@@ -3861,32 +3873,37 @@ var Renderer = class {
         if (is) own.push(boxes[0]);
         else if (is === false) others.push(...boxes);
       }
-      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own: own2, rings: rings2 }) => ({ own: new Set(own2), rings: rings2, curves: rings2.map(roundCorners), at: null })));
+      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own: own2, rings: rings2 }) => ({ own: new Set(own2.map((o) => o.id)), rings: rings2, curves: rings2.map(roundCorners), at: null })));
     }
-    const spots = this.groups.flatMap((g) => g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank })) : []);
-    const taken = [...this.captions, ...nodes.flatMap((q) => q.boxes)];
+    if (steps-- < 1) return null;
+    const spots = this.groups.flatMap((g) => g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank, box: extent(area.rings[0]) })) : []);
+    const taken = [...this.captions, ...nodes.flatMap((q) => q.boxes)], up = 19 + Math.max(12, ...this.groups.map((g) => g.padding ?? 12));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const { boxes } of nodes) for (const b of boxes) {
       x0 = Math.min(x0, b.x - b.hw - 12);
-      y0 = Math.min(y0, b.y - b.hh - 26);
+      y0 = Math.min(y0, b.y - b.hh - up);
       x1 = Math.max(x1, b.x + b.hw + 12);
       y1 = Math.max(y1, b.y + b.hh + 12);
     }
-    for (const { g, area, rank } of spots.sort((a, b) => a.rank - b.rank)) {
-      const rate = ({ x, y, hw }) => {
+    const place = ({ g, area }, ...how) => area.at = hullLabelSpot(convexHull(area.rings[0]), this.measure(String(g.label), `600 11px ${this.theme.font}`), ...how);
+    for (const spot of spots.sort((a, b) => a.rank - b.rank)) {
+      const { g, area, rank } = spot, rate = ({ x, y, hw }) => {
         let r = (x - hw < x0 || x + hw > x1 || y - 7 < y0 - 12 || y + 7 > y1 ? 8 : 0) + (y - 7 < y0 ? 2 : 0), mine = Infinity, other = Infinity;
-        if (spots.some((s) => s.g !== g && [-hw, 0, hw].some((dx) => inside(s.area.rings[0], x + dx, y)))) r += 4;
+        if (rank && r) return Infinity;
+        const text2 = { x0: x - hw, y0: y, x1: x + hw, y1: y };
+        if (spots.some((s) => s.g !== g && hits(s.box, text2) && [-hw, 0, hw].some((dx) => inside(s.area.rings[0], x + dx, y)))) r += 4;
+        if (rank && r) return Infinity;
         for (const { boxes: [o] } of nodes) {
-          const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw), Math.max(0, Math.abs(y - o.y) - 7 - o.hh));
-          if (area.own.has(o)) mine = Math.min(mine, d);
+          const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw + o.rr), Math.max(0, Math.abs(y - o.y) - 7 - o.hh + o.rr)) - o.rr;
+          if (area.own.has(o.id)) mine = Math.min(mine, d);
           else other = Math.min(other, d);
         }
         if (mine > other) r += 1;
         return rank && r ? Infinity : r;
       };
-      area.at = hullLabelSpot(convexHull(area.rings[0]), this.measure(String(g.label), `600 11px ${this.theme.font}`), taken, rate, !rank);
-      if (area.at) taken.push({ ...area.at, hh: 7 });
+      if (place(spot, taken, rate)) taken.push({ ...area.at, hh: 7 });
     }
+    for (const spot of spots) if (!spot.rank && of.get(spot.g.id).every((a) => !a.at)) place(spot);
     this._areas.todo = null;
     return of;
   }
@@ -3908,7 +3925,7 @@ var Renderer = class {
       ctx.setLineDash([]);
       ctx.stroke();
       if (h.at && this._scale >= this.perf.labelMinScale) {
-        ctx.globalAlpha = Math.min(1, 0.95 * h.alpha);
+        ctx.globalAlpha = Math.min(1, 0.95 * h.labelAlpha);
         ctx.fillStyle = color;
         ctx.font = `600 11px ${theme.font}`;
         ctx.textAlign = "center";
@@ -4093,11 +4110,12 @@ var Renderer = class {
   // ── Export ───────────────────────────────────────────────────────────────
   /** An export shows the graph the way it comes to rest, not a moment of its movement: run `fn` with everything in place. */
   _atRest(fn) {
-    const { _panX, _panY, _scale, _movingNow } = this, was = [...this.springNodes.values()].map((s) => [s, s.x, s.y, s.opacity]);
+    const { _panX, _panY, _scale, _movingNow } = this, was = [...this.springNodes.values()].map((s) => [s, { ...s }]);
     for (const [s] of was) {
       s.x = s.targetX;
       s.y = s.targetY;
       s.opacity = s.targetOpacity;
+      s.vx = s.vy = 0;
     }
     const { panX, panY, scale } = this.viewTarget;
     this._panX = panX;
@@ -4108,11 +4126,7 @@ var Renderer = class {
     try {
       return fn();
     } finally {
-      for (const [s, x, y, o] of was) {
-        s.x = x;
-        s.y = y;
-        s.opacity = o;
-      }
+      for (const [s, before] of was) Object.assign(s, before);
       Object.assign(this, { _panX, _panY, _scale, _movingNow, _geomKey: null });
     }
   }
@@ -4146,6 +4160,7 @@ var Renderer = class {
         color: h.group.color ?? theme.hullColor ?? theme.accent,
         alpha: ha * h.alpha,
         label: h.at ? h.group.label : void 0,
+        labelAlpha: h.labelAlpha,
         lx: h.at?.x,
         ly: h.at ? h.at.y + 7 : 0
       });
@@ -7550,6 +7565,10 @@ var MondoGraph = class {
       for (const [id, t] of this._targets) this._targets.set(id, { x: t.x, y: t.y + dy });
       for (const s of r.springNodes.values()) s.targetY += dy;
       for (const c of r.captions) c.y += dy;
+      for (const { box } of r.labelPlacement.values()) if (box) {
+        box.y0 += dy;
+        box.y1 += dy;
+      }
       if (this._box) {
         this._box.y0 += dy;
         this._box.y1 += dy;

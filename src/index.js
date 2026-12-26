@@ -1113,6 +1113,7 @@ export class MondoGraph {
       for (const [id, t] of this._targets) this._targets.set(id, { x: t.x, y: t.y + dy });
       for (const s of r.springNodes.values()) s.targetY += dy;
       for (const c of r.captions) c.y += dy;
+      for (const { box } of r.labelPlacement.values()) if (box) { box.y0 += dy; box.y1 += dy; }
       if (this._box) { this._box.y0 += dy; this._box.y1 += dy; }
       r.invalidate();
       return;

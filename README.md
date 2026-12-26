@@ -22,7 +22,7 @@ name still work.
 ## Install
 
 ```bash
-npm i github:dlauc/mondograph_js#v0.3.0
+npm i github:dlauc/mondograph_js#v0.3.1
 ```
 
 `dist/` and `index.d.ts` are committed, so an install runs no build step.

@@ -230,10 +230,24 @@ test('hullLabelSpot: the best free place, then the highest', () => {
   assert.ok(hullLabelSpot(box, 30, [above]).y > 0, 'something is in the way');
   assert.ok(hullLabelSpot(box, 30, [], ({ y }) => (y > 20 ? 0 : 1)).y > 20);
   assert.ok(hullLabelSpot(box, 30, [], ({ y }) => (y > 20 ? 2 : 1)).y < 0, 'none is good: the least bad one');
-  assert.ok(hullLabelSpot(box, 30, [], () => Infinity).y < 0, 'none will do: at the top, whatever is there');
-  assert.equal(hullLabelSpot(box, 30, [], () => Infinity, false), null, 'or none at all');
+  assert.equal(hullLabelSpot(box, 30, [], () => Infinity), null, 'none will do');
+  assert.equal(hullLabelSpot(box, 30, [{ x: 50, y: 50, hw: 200, hh: 200 }]), null, 'or none is free');
   const wide = [[0, 0], [400, 0], [400, 50], [0, 50]], ends = [0, 400].map(x => ({ x, y: 0, hw: 60, hh: 90 }));
   assert.ok(hullLabelSpot(wide, 30, ends).y < 0, 'also half-way along a long side');
+  assert.deepEqual(hullLabelSpot(box, 30), { x: 50, y: -11, hw: 15 }, 'in the middle if nothing is in the way');
+});
+
+test('hullLabelSpot: no place it considers touches the hull', () => {
+  let s = 5, places = 0; const rnd = () => (s = (s * 48271) % 2147483647) / 2147483647;
+  for (let n = 0; n < 300; n++) {
+    const poly = convexHull(Array.from({ length: 4 + Math.floor(rnd() * 12) }, () => [rnd() * 400, rnd() * 200])), w = 10 + rnd() * 500, ys = poly.map(p => p[1]);
+    hullLabelSpot(poly, w, [], at => {
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [at.x + a * at.hw, at.y + b * 7]);
+      const beyond = poly.some((p, i) => { const q = poly[(i + 1) % poly.length], l = Math.hypot(q[0] - p[0], q[1] - p[1]); return corners.every(([x, y]) => ((x - p[0]) * (q[1] - p[1]) - (y - p[1]) * (q[0] - p[0])) / l > 1.5); });
+      assert.ok(beyond || at.y + 7 < Math.min(...ys) - 1.5 || at.y - 7 > Math.max(...ys) + 1.5, `${JSON.stringify(at)} of ${JSON.stringify(poly)}`); places++; return 1;
+    });
+  }
+  assert.ok(places > 2000, `${places}`);
 });
 
 // ── Theme tokens ───────────────────────────────────────────────────────────

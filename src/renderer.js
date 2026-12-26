@@ -8,7 +8,7 @@ import { paintOps } from './ops.js';
 import { outlinePath } from './shapes.js';
 import { routeGeometry, tracePath, pathD } from './routes.js';
 import { layoutChips, drawChip, drawChipBatch, CHIP_FONT_PX } from './chips.js';
-import { groupAreas, inside, convexHull, roundCorners, traceCurve, curveD, hullLabelSpot } from './hulls.js';
+import { groupAreas, inside, extent, convexHull, roundCorners, traceCurve, curveD, hullLabelSpot } from './hulls.js';
 import { mixView } from './view.js';
 import { onAsset } from './assets.js';
 
@@ -282,9 +282,10 @@ export class Renderer {
           moving = true;
         }
       }
-    } else if (this.interacting && this._settled()) {
+    } else if (this.interacting && this.nodes.length <= this.perf.floatMaxNodes && this._settled()) {
       // While the user pans or zooms, a scene that has only its resting float
-      // left is held still so the cached layer can be blitted.
+      // left is held still so the cached layer can be blitted. A larger scene
+      // has none, and finishes its movement.
       for (const s of this.springNodes.values()) { s.vx = 0; s.vy = 0; }
     } else {
       floating = this._float(now, steps);
@@ -741,14 +742,17 @@ export class Renderer {
       alpha *= Math.max(0, Math.min(1, (40 - far) / 32));             // the resting float stays within 8 px
       if (alpha < 0.01) continue;
       areas ??= this._groupAreas();
-      for (const a of areas.get(g.id) ?? []) out.push({ group: g, ...a, alpha });
+      // No area is stronger than the strongest node in it: where a filter fades them all, it fades too. One label stays as strong as the group.
+      const mine = (areas.get(g.id) ?? []).map(a => ({ group: g, ...a, alpha: Math.min(alpha, Math.max(...Array.from(a.own, id => this.nodeState.get(id)?.opacity ?? 0))) }));
+      const main = mine.find(a => a.at && a.alpha === alpha) ?? mine.find(a => a.at);
+      for (const a of mine) out.push({ ...a, labelAlpha: a === main ? alpha : a.alpha });
     }
     return out;
   }
 
   /**
    * The areas of each group and the places of their labels; kept until a node, a name or a heading stands elsewhere.
-   * With `steps`, only that many groups at a time, and null until the last one is done.
+   * With `steps`, only that many groups at a time, then the labels, and null until all is done.
    */
   _groupAreas(steps = Infinity) {
     const nodes = [];
@@ -767,7 +771,7 @@ export class Renderer {
     for (const q of nodes) {
       const { n, x, y } = q, k = this.lookOf(n), lp = this.labelPlacement.get(n.id);
       const add = (x0, y0, x1, y1) => q.boxes.push({ x: (x0 + x1) / 2, y: (y0 + y1) / 2, hw: (x1 - x0) / 2, hh: (y1 - y0) / 2, rr: 0 });
-      q.boxes = [{ x, y, hw: k.hw, hh: k.hh, rr: k.rr }];
+      q.boxes = [{ id: n.id, x, y, hw: k.hw, hh: k.hh, rr: k.rr }];
       if (k.foot) add(x - k.foot.w / 2, y + k.hh, x + k.foot.w / 2, y + k.hh + k.foot.h);
       if (lp?.box && !lp.inside) add(lp.box.x0, lp.box.y0, lp.box.x1, lp.box.y1);
       if (n.chips?.length && (this.chipsFor === 'all' || (this.chipsFor === 'focus' && n.id === this.centerId))) for (const b of this.chipOffsets(n)) add(x + b.x, y + b.y, x + b.x + b.w, y + b.y + b.h);
@@ -776,28 +780,34 @@ export class Renderer {
       if (steps-- < 1) return null;
       const g = todo.shift(), set = new Set(g.members), own = [], others = [];
       for (const { n, boxes } of nodes) { const is = belongs(n, set); if (is) own.push(boxes[0]); else if (is === false) others.push(...boxes); }
-      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own, rings }) => ({ own: new Set(own), rings, curves: rings.map(roundCorners), at: null })));
+      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own, rings }) => ({ own: new Set(own.map(o => o.id)), rings, curves: rings.map(roundCorners), at: null })));
     }
+    if (steps-- < 1) return null;                                      // the labels in a frame of their own
     // Labels keep off names, headings and each other. Then they had better be in sight of the first view, outside the areas of
-    // other groups, and nearest to one of their own. Each group's largest area always gets one, others only a good one.
-    const spots = this.groups.flatMap(g => (g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank })) : []));
-    const taken = [...this.captions, ...nodes.flatMap(q => q.boxes)];
+    // other groups, and nearest to one of their own. Each group's largest area takes any free place, others only a good one.
+    const spots = this.groups.flatMap(g => (g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank, box: extent(area.rings[0]) })) : []));
+    const taken = [...this.captions, ...nodes.flatMap(q => q.boxes)], up = 19 + Math.max(12, ...this.groups.map(g => g.padding ?? 12));     // above the topmost name: padding, gap, label
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const { boxes } of nodes) for (const b of boxes) { x0 = Math.min(x0, b.x - b.hw - 12); y0 = Math.min(y0, b.y - b.hh - 26); x1 = Math.max(x1, b.x + b.hw + 12); y1 = Math.max(y1, b.y + b.hh + 12); }
-    for (const { g, area, rank } of spots.sort((a, b) => a.rank - b.rank)) {
-      const rate = ({ x, y, hw }) => {
+    for (const { boxes } of nodes) for (const b of boxes) { x0 = Math.min(x0, b.x - b.hw - 12); y0 = Math.min(y0, b.y - b.hh - up); x1 = Math.max(x1, b.x + b.hw + 12); y1 = Math.max(y1, b.y + b.hh + 12); }
+    const place = ({ g, area }, ...how) => (area.at = hullLabelSpot(convexHull(area.rings[0]), this.measure(String(g.label), `600 11px ${this.theme.font}`), ...how));
+    for (const spot of spots.sort((a, b) => a.rank - b.rank)) {
+      const { g, area, rank } = spot, rate = ({ x, y, hw }) => {
         let r = (x - hw < x0 || x + hw > x1 || y - 7 < y0 - 12 || y + 7 > y1 ? 8 : 0) + (y - 7 < y0 ? 2 : 0), mine = Infinity, other = Infinity;
-        if (spots.some(s => s.g !== g && [-hw, 0, hw].some(dx => inside(s.area.rings[0], x + dx, y)))) r += 4;
+        if (rank && r) return Infinity;
+        const text = { x0: x - hw, y0: y, x1: x + hw, y1: y };
+        if (spots.some(s => s.g !== g && hits(s.box, text) && [-hw, 0, hw].some(dx => inside(s.area.rings[0], x + dx, y)))) r += 4;
+        if (rank && r) return Infinity;
         for (const { boxes: [o] } of nodes) {
-          const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw), Math.max(0, Math.abs(y - o.y) - 7 - o.hh));
-          if (area.own.has(o)) mine = Math.min(mine, d); else other = Math.min(other, d);
+          const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw + o.rr), Math.max(0, Math.abs(y - o.y) - 7 - o.hh + o.rr)) - o.rr;
+          if (area.own.has(o.id)) mine = Math.min(mine, d); else other = Math.min(other, d);
         }
         if (mine > other) r += 1;
         return rank && r ? Infinity : r;
       };
-      area.at = hullLabelSpot(convexHull(area.rings[0]), this.measure(String(g.label), `600 11px ${this.theme.font}`), taken, rate, !rank);
-      if (area.at) taken.push({ ...area.at, hh: 7 });
+      if (place(spot, taken, rate)) taken.push({ ...area.at, hh: 7 });
     }
+    // Only a group without any free place has its label over something else.
+    for (const spot of spots) if (!spot.rank && of.get(spot.g.id).every(a => !a.at)) place(spot);
     this._areas.todo = null;
     return of;
   }
@@ -820,7 +830,7 @@ export class Renderer {
       ctx.setLineDash([]);
       ctx.stroke();
       if (h.at && this._scale >= this.perf.labelMinScale) {
-        ctx.globalAlpha = Math.min(1, 0.95 * h.alpha);
+        ctx.globalAlpha = Math.min(1, 0.95 * h.labelAlpha);
         ctx.fillStyle = color;
         ctx.font = `600 11px ${theme.font}`;
         ctx.textAlign = 'center';
@@ -990,14 +1000,14 @@ export class Renderer {
 
   /** An export shows the graph the way it comes to rest, not a moment of its movement: run `fn` with everything in place. */
   _atRest(fn) {
-    const { _panX, _panY, _scale, _movingNow } = this, was = [...this.springNodes.values()].map(s => [s, s.x, s.y, s.opacity]);
-    for (const [s] of was) { s.x = s.targetX; s.y = s.targetY; s.opacity = s.targetOpacity; }
+    const { _panX, _panY, _scale, _movingNow } = this, was = [...this.springNodes.values()].map(s => [s, { ...s }]);
+    for (const [s] of was) { s.x = s.targetX; s.y = s.targetY; s.opacity = s.targetOpacity; s.vx = s.vy = 0; }
     const { panX, panY, scale } = this.viewTarget;
     this._panX = panX; this._panY = panY; this._scale = scale;
     this._movingNow = false;
     this._geomKey = null;
     try { return fn(); } finally {
-      for (const [s, x, y, o] of was) { s.x = x; s.y = y; s.opacity = o; }
+      for (const [s, before] of was) Object.assign(s, before);
       Object.assign(this, { _panX, _panY, _scale, _movingNow, _geomKey: null });
     }
   }
@@ -1015,7 +1025,7 @@ export class Renderer {
     const ha = theme.hullAlpha ?? 0.08;
     for (const h of this.hullShapes()) {
       scene.hulls.push({ d: h.curves.map(curveD).join(''), color: h.group.color ?? theme.hullColor ?? theme.accent,
-        alpha: ha * h.alpha, label: h.at ? h.group.label : undefined, lx: h.at?.x, ly: h.at ? h.at.y + 7 : 0 });
+        alpha: ha * h.alpha, label: h.at ? h.group.label : undefined, labelAlpha: h.labelAlpha, lx: h.at?.x, ly: h.at ? h.at.y + 7 : 0 });
     }
     const link = theme.link ?? { stroke: '#8b9ab3', width: 1.4 };
     for (const l of this.links) {
