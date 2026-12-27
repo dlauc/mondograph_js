@@ -1,9 +1,10 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { installFakeDom, makeContainer } from './helpers/fakedom.js';
 
 installFakeDom();
-const { MondoGraph, ThinkGraph } = await import('../src/index.js');
+const { MondoGraph, ThinkGraph, VERSION } = await import('../src/index.js');
 
 const DATA = {
   nodes: [
@@ -363,6 +364,11 @@ test('destroy removes canvas, mirror and live region', () => {
   assert.equal(el.children.length, 0);
 });
 
+test('the version is the same wherever it stands', () => {
+  const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), 'utf8'), { version } = JSON.parse(read('package.json')), lock = JSON.parse(read('package-lock.json'));
+  assert.deepEqual([VERSION, lock.version, lock.packages[''].version, read('index.d.ts').match(/mondograph (\d[\w.-]*) /)[1]], Array(4).fill(version));
+});
+
 test('determinism: two graphs on the same data export the identical SVG', () => {
   const svgOf = () => { make({ reducedMotion: true }); g.setData(DATA, 'ivan'); g.renderer.frame(1e9); return g.toSVG(); };
   assert.equal(svgOf(), svgOf());
@@ -388,6 +394,24 @@ test('edgeFocus: the centre’s edges and the node in hand stay strong, the rest
   const plain = new MondoGraph({ container: makeContainer(), data: DATA, centerId: 'ivan', theme: 'editorialLight' });
   assert.equal(plain._edgeAlphaOf(plain._edgeById.get('e6')), 1);
   plain.destroy();
+});
+
+test('edgeFocus as a number: that strength for the others, but a line that runs behind the one in the middle stays faint, in an export too', () => {
+  const at = { c: [400, 300], l: [150, 300], r: [650, 300], t: [150, 60], u: [650, 60] };
+  const layout = () => Object.fromEntries(Object.entries(at).map(([id, [x, y]]) => [id, { x, y }]));
+  const g = new MondoGraph({ container: makeContainer(), theme: 'editorialLight', edgeFocus: 0.45, layout, data: {
+    nodes: Object.keys(at).map((id) => ({ id, label: id })), edges: [{ id: 'behind', from: 'l', to: 'r' }, { id: 'past', from: 't', to: 'u' }, { id: 'own', from: 'c', to: 't' }] }, centerId: 'c' });
+  assert.deepEqual(['behind', 'past', 'own'].map((id) => g._edgeAlphaOf(g._edgeById.get(id))), [0.12, 0.45, 1]);
+  g._renderer.hoveredId = 'l';
+  assert.equal(g._edgeAlphaOf(g._edgeById.get('behind')), 1, 'in hand it is as strong as any');
+  g._renderer.hoveredId = null;
+  const svg = g.toSVG();
+  assert.match(svg, /stroke-opacity="0\.45"/);
+  assert.match(svg, /stroke-opacity="0\.12"/);
+  at.c = [400, 520];
+  g.setLayout(layout);
+  assert.equal(g._edgeAlphaOf(g._edgeById.get('behind')), 0.45, 'after another layout it is worked out again');
+  g.destroy();
 });
 
 test('labels: "inside" passes insideOnly to placement: every label is in its disc', () => {

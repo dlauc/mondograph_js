@@ -1,22 +1,26 @@
 import { adoptStyles } from './ui.js';
 import { lifeSpan, nameOf } from './renderers/card.js';
+import { resolveStrings, languagesOf, langTag, firstLang } from './strings.js';
+
+const EN = resolveStrings('en');
 
 export function escapeHtml(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 /** Name, then whatever is known in one line below it; `said` comes from the links (a share, a charge). */
-export function defaultTooltip(node, said = []) {
-  const ipa = node.ipa ?? node.meta?.ipa;
-  const facts = [...said, node.lang, lifeSpan(node), node.sub, node.note, ipa ? `/${String(ipa).replace(/^\/|\/$/g, '')}/` : '', node.quality != null ? `quality: ${node.quality}` : '']
+export function defaultTooltip(node, said = [], strings = EN) {
+  const ipa = node.ipa ?? node.meta?.ipa, tag = langTag(firstLang(node));
+  const facts = [...said, node.reading, languagesOf(node, strings).join(', '), lifeSpan(node), node.sub, node.note, ipa ? `/${String(ipa).replace(/^\/|\/$/g, '')}/` : '', node.quality != null ? `quality: ${node.quality}` : '']
     .filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
-  return `<strong>${escapeHtml(nameOf(node))}</strong>${facts.length ? `<div class="mg-dim">${facts.map(escapeHtml).join(' · ')}</div>` : ''}`;
+  return `<strong dir="auto"${tag ? ` lang="${tag}"` : ''}>${escapeHtml(nameOf(node))}</strong>${facts.length ? `<div class="mg-dim">${facts.map(escapeHtml).join(' · ')}</div>` : ''}`;
 }
 
 export class Tooltip {
-  constructor(container) {
+  constructor(container, strings) {
     adoptStyles(container);
     this._box = container;
+    this._strings = strings;
     this._el = document.createElement('div');
     this._el.className = 'mg-ui mg-tip';
     this._el.setAttribute('aria-hidden', 'true');      // the mirror says the same to screen readers
@@ -30,7 +34,7 @@ export class Tooltip {
 
   setTheme(vars) { this._vars = vars; this._el.style.cssText = vars; }
 
-  show(node, x, y, said) { this.showHTML(this._renderFn === defaultTooltip ? defaultTooltip(node, said) : this._renderFn(node), x, y); }
+  show(node, x, y, said) { this.showHTML(this._renderFn === defaultTooltip ? defaultTooltip(node, said, this._strings) : this._renderFn(node), x, y); }
 
   /** Show caller-rendered HTML (already escaped) beside a canvas position, always inside the graph. */
   showHTML(html, x, y) {

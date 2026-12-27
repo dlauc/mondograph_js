@@ -397,7 +397,7 @@ export function drawEdges(ctx, edges, nodeState, theme, state = {}) {
     if (st.strike) drawStrike(ctx, g, accent);
     if (st.uncertain) drawQuestion(ctx, g.mx, g.my, accent, bg, font);
     ctx.restore();
-    if (edge.label) drawEdgeLabel(ctx, g, edge.label, theme);
+    if (edge.label && state.words) state.words.push([g, edge.label]); else if (edge.label) drawEdgeLabel(ctx, g, edge.label, theme);
   }
 }
 

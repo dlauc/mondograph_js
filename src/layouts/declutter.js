@@ -3,7 +3,7 @@
 // as possible, and only when the area is too small lets the picture grow (the
 // view then zooms out to show it all). Same input, same result.
 
-import { gapBetween } from '../shapes.js';
+import { gapBetween, crosses } from '../shapes.js';
 
 /**
  * @param {Map<string,{x:number,y:number}>} targets  changed in place
@@ -262,26 +262,32 @@ export function spreadRows(targets, shapes, layers, o) {
 
 /**
  * Put each sector's caption next to one of its own nodes, on the side away
- * from the centre, clear of nodes and other captions, and without making the
- * drawing larger than it has to be.
+ * from the centre, clear of nodes and other captions, not on the end of that node's
+ * lines if there is another place, and where it makes the drawing, as shown in a
+ * window of W × H, least smaller.
  *
  * @param {Array<{family:string}>} sectors
  * @param {Map<string,{x,y}>} targets
  * @param {Map<string,{hw,hh,rr,dy?}>} shapes
- * @param {{cx:number, cy:number, sx:number, sy:number, familyOf:(id:string)=>string, text:(family:string)=>({t:string,w:number}|null)}} o
- * @returns {Array<{family:string, t:string, x:number, y:number, hw:number, hh:number}>}
+ * @param {{cx:number, cy:number, sx:number, sy:number, familyOf:(id:string)=>string, text:(family:string)=>({t:string,w:number,lines?:string[]}|null),
+ *   edges?:Array<{from:string,to:string}>, W?:number, H?:number, placed?:Array<object>, window?:object, buttons?:object}} o  `placed` captions stay where they are; the others keep inside `window` and off the `buttons`, if given
+ * @returns {Array<{family:string, t:string, lines:string[], x:number, y:number, hw:number, hh:number}>}
  */
 export function placeCaptions(sectors, targets, shapes, o) {
-  const placed = [];
+  const placed = [...(o.placed ?? [])], had = placed.length, { window: w, buttons } = o;
+  const hidden = (at) => !!w && (gapBetween(at, buttons) < 2 || Math.abs(at.x - w.x) > w.hw - at.hw || Math.abs(at.y - w.y) > w.hh - at.hh);
   const solid = [...shapes].map(([id, s]) => { const p = targets.get(id); return { id, x: p.x, y: p.y + (s.dy ?? 0), hw: s.hw, hh: s.hh, rr: s.rr }; });
-  const x0 = Math.min(...solid.map(s => s.x - s.hw)), x1 = Math.max(...solid.map(s => s.x + s.hw));
-  const y0 = Math.min(...solid.map(s => s.y - s.hh)), y1 = Math.max(...solid.map(s => s.y + s.hh));
+  const all = [...solid, ...placed];
+  let x0 = Math.min(...all.map(s => s.x - s.hw)), x1 = Math.max(...all.map(s => s.x + s.hw));
+  let y0 = Math.min(...all.map(s => s.y - s.hh)), y1 = Math.max(...all.map(s => s.y + s.hh));
+  const size = (w, h) => Math.min((o.W ?? 1) / w, (o.H ?? 1) / h), ends = new Map();
+  for (const e of o.edges ?? []) for (const [a, b] of [[e.from, e.to], [e.to, e.from]]) { const p = targets.get(b); if (p) { if (!ends.has(a)) ends.set(a, []); ends.get(a).push(p); } }
   const far = (p) => Math.hypot((p.x - o.cx) / o.sx, (p.y - o.cy) / o.sy);
   // Sectors with few nodes have the fewest places to choose from: they go first.
   const list = sectors.map(sec => ({ sec, c: o.text(sec.family), own: solid.filter(s => o.familyOf(s.id) === sec.family) }))
     .filter(x => x.c && x.own.length).sort((a, b) => a.own.length - b.own.length);
   for (const { sec, c, own } of list) {
-    const hw = c.w / 2, hh = 8, max = Math.max(...own.map(far));
+    const lines = c.lines ?? [c.t], hw = c.w / 2, hh = 1.5 + 6.5 * lines.length, max = Math.max(...own.map(far));
     let best = null;
     for (const s of own) {
       const d = Math.hypot(s.x - o.cx, s.y - o.cy) || 1, ux = (s.x - o.cx) / d, uy = (s.y - o.cy) / d;
@@ -290,13 +296,18 @@ export function placeCaptions(sectors, targets, shapes, o) {
       for (const v of [-1, 1]) spots.push({ x: s.x + v * (s.hw + hw + 7), y: s.y, out: v * ux, shift: 0 });
       for (const p of spots) {
         const at = { x: p.x, y: p.y, hw, hh, rr: 0 };
-        if (solid.some(q => q !== s && gapBetween(at, q) < 4) || placed.some(q => gapBetween(at, q) < 7)) continue;
-        const over = Math.max(0, x0 - (p.x - hw)) + Math.max(0, p.x + hw - x1) + Math.max(0, y0 - (p.y - hh)) + Math.max(0, p.y + hh - y1);
-        const cost = (1 - p.out) * 34 + (max - far(s)) * 0.22 + p.shift * 12 + over * 0.6;
+        if (hidden(at) || solid.some(q => q !== s && gapBetween(at, q) < 4) || placed.some(q => gapBetween(at, q) < 7)) continue;
+        const wider = Math.max(0, x0 - (p.x - hw)) + Math.max(0, p.x + hw - x1), higher = Math.max(0, y0 - (p.y - hh)) + Math.max(0, p.y + hh - y1);
+        const loss = 1 - size(x1 - x0 + wider, y1 - y0 + higher) / size(x1 - x0, y1 - y0);
+        const on = (ends.get(s.id) ?? []).some(q => crosses(at, s.x, s.y, q.x, q.y));        // that line would seem to end at the caption
+        const cost = (1 - p.out) * 34 + (max - far(s)) * 0.22 + p.shift * 12 + (wider + higher) * 0.2 + loss * 240 + (on ? 36 : 0);
         if (!best || cost < best.cost) best = { cost, at };
       }
     }
-    if (best) placed.push({ family: sec.family, t: c.t, ...best.at });
+    if (!best) continue;
+    const { x, y } = best.at;
+    x0 = Math.min(x0, x - hw); x1 = Math.max(x1, x + hw); y0 = Math.min(y0, y - hh); y1 = Math.max(y1, y + hh);
+    placed.push({ family: sec.family, t: c.t, lines, ...best.at });
   }
-  return placed;
+  return placed.slice(had);
 }

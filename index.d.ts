@@ -1,4 +1,4 @@
-// Type declarations for mondograph 0.3.1 (hand-written; keep in step with src/).
+// Type declarations for mondograph 0.4.0 (hand-written; keep in step with src/).
 
 // ── Data schemas ────────────────────────────────────────────────────────────
 
@@ -10,6 +10,8 @@ export type Certainty = 'firm' | 'some' | 'uncertain';
 export interface GraphChip {
   id: string;
   label: string;
+  /** Language of the label, where it is not that of its node. */
+  lang?: string | string[];
   /** The assertion the chip stands for; passed back untouched in onChipSelect. */
   assertionId?: string;
   /** 'disputed' draws struck through; 'suppressed' / 'excluded' hide unless showSuppressed. */
@@ -36,7 +38,16 @@ export interface GraphNode {
    *  On cards it picks the icon and colour: 'parcel' | 'person' | 'company' | 'bank' |
    *  'institution' | 'municipality' | 'state' | 'building' | 'unit' ... */
   type?: string;
-  lang?: string;
+  /** Code of the language ('hr', 'hrv', 'sr-Latn'), or several, the main one first. A card says it in
+   *  words, in the language of `locale`: "Croatian +2". For an old language the browser may have no word;
+   *  then the code stays, unless `strings.language` has one. In the mirror and the tooltip the name carries
+   *  it as `lang`, so that a screen reader can say the name properly. */
+  lang?: string | string[];
+  /** What a card, the mirror and the tooltip say instead of the languages, e.g. "West African". */
+  langLabel?: string;
+  /** The name in Latin letters, on a line of its own under it: "Hiroshi" under 寛. On the cards of
+   *  `family` and `ownership` it is in the tooltip. */
+  reading?: string;
   /** 'M' | 'F' | 'U' (or a word starting with one of them) tints the ring; on a
    *  person card it also picks the shape of the sign: square, circle, hollow circle. */
   gender?: string;
@@ -204,7 +215,7 @@ export interface SectorsOptions {
   margin?: number;
   familyOf?: (node: GraphNode) => string | null | undefined;
   ringRadius?: (ring: number, R: number, maxRingUsed: number) => number;
-  /** Names of the sectors, written next to them where the window is at least 560 px wide. */
+  /** Names of the sectors, written next to them: in one line, or two short ones where the window is under 560 px wide. */
   sectorLabels?: Record<string, string> | ((family: string) => string | null | undefined);
 }
 export interface SectorsResult extends Positions {
@@ -387,7 +398,11 @@ export interface PerfOptions {
   lodMinNodes?: number;
 }
 
-/** Interface texts; functions receive counts and names. See LOCALES.en for all of them. */
+/**
+ * Interface texts; functions receive counts and names. See LOCALES.en for all of them. One more is
+ * `language(code)`: the word for a language ('hrv' → "Croatian"). By default, and where yours returns
+ * nothing, it is the browser's in `locale`.
+ */
 export type Strings = Record<string, string | ((...args: any[]) => string)>;
 /** The built-in languages: 'en' and 'hr'. */
 export const LOCALES: Record<'en' | 'hr', Strings>;
@@ -476,7 +491,8 @@ export interface GraphOptions {
   labels?: 'auto' | 'inside';
   /** Draw only the centre's edges, and those of the hovered / keyboard-focused
    *  node or the selected edge, at full strength; the rest at this alpha
-   *  (true = 0.12). Default false. */
+   *  (true = 0.12), and those that run behind somebody else's card at 0.12 at
+   *  most. Default false. */
   edgeFocus?: boolean | number;
 
   onCenterChange?: (id: string, info: { reason: 'click' | 'dblclick' | 'keyboard' | 'back' | 'toggle' | 'api' | 'data' | (string & {}); canGoBack: boolean }) => void;
@@ -574,8 +590,12 @@ export class MondoGraph {
   fitView(opts?: { whole?: boolean; animate?: boolean }): void;
   /** Back to the starting view (with `fit: false`: 1× at the canvas centre). */
   resetView(): void;
-  /** Move as little as needed so that a node, or several, is on screen, clear of the buttons and of what covers the graph's edges (px). */
-  reveal(id: string | string[], inset?: { left?: number; top?: number; right?: number; bottom?: number }): void;
+  /**
+   * Move as little as needed so that a node, or several, is on screen, clear of the buttons and of what covers the graph's edges (px).
+   * null: nothing covers it any more. The picture goes back to the starting view, with whatever has come since, or, if the reader
+   * had moved it before, to their view, unless what was revealed would be cut or under the buttons there. If they have moved it since, it stays.
+   */
+  reveal(id: string | string[] | null, inset?: { left?: number; top?: number; right?: number; bottom?: number }): void;
   panBy(dx: number, dy: number): void;
   zoomTo(scale: number, screenX?: number, screenY?: number, opts?: { animate?: boolean }): void;
   toggleFullscreen(): void;

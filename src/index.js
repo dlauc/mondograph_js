@@ -1,12 +1,12 @@
 import { resolveTheme, readThemeTokens, mergeTheme } from './theme.js';
 import { createSpringNode } from './spring.js';
-import { Renderer } from './renderer.js';
+import { Renderer, CAPTION_PX } from './renderer.js';
 import { Tooltip, defaultTooltip, escapeHtml } from './tooltip.js';
 import { Controls, Hint, FullScreen, pageScrolls, uiVars } from './ui.js';
 import { hitTestEdges } from './edges.js';
 import { hitTestChips } from './chips.js';
 import { placeLabels } from './labels.js';
-import { gapBetween } from './shapes.js';
+import { gapBetween, linesThrough } from './shapes.js';
 import { badgeSpots, hasBadges } from './renderers/flag.js';
 import { layouts, builtIn, placeAround } from './layouts/index.js';
 import { withoutHeirs, firstCentre, shareText, tieOf } from './layouts/ownership.js';
@@ -15,9 +15,10 @@ import { normalizeEdges, normalizeNodes } from './graphutil.js';
 import { jitter } from './hash.js';
 import { A11yMirror } from './a11y.js';
 import { sceneToSVG } from './svg.js';
-import { fitTo, clampPan } from './view.js';
+import { fitTo, nudge, clampPan } from './view.js';
 import { arrowMoves, ARROWS } from './arrows.js';
-import { resolveStrings } from './strings.js';
+import { resolveStrings, firstLang } from './strings.js';
+import { inTwo } from './textfit.js';
 
 export { preload as preloadFlags, configureFlagBase, clearFlagCache } from './flagStore.js';
 export { layouts, registerLayout, rings, sectors, layered, similarity, family, ownership, placeAround } from './layouts/index.js';
@@ -36,7 +37,7 @@ export { hashString, jitter } from './hash.js';
 export { visualRadius } from './renderer.js';
 export { LOCALES } from './strings.js';
 
-export const VERSION = '0.3.1';
+export const VERSION = '0.4.0';
 
 const EDGE_TOL_MOUSE = 6;
 const EDGE_TOL_TOUCH = 14;
@@ -110,6 +111,7 @@ export class MondoGraph {
     r.edgeAlpha = (e) => this._edgeAlphaOf(e);
     r.captionAlpha = (f) => (this._fadedFamilies?.has(f) ? this._theme.fadeAlpha ?? 0.12 : 1);
     r.percent = percentFormat(opts.locale);
+    r.strings = this._strings;
 
     this._watched = [];
     this._rmMode = opts.reducedMotion ?? 'auto';
@@ -119,7 +121,7 @@ export class MondoGraph {
     this._watch(media('(prefers-color-scheme: dark)'), 'change', () => { if (this._scheme === 'auto') this.setColorScheme('auto'); });
 
     this._full = new FullScreen(this._container, () => this._onFullScreen());
-    this._tooltip = new Tooltip(this._container);
+    this._tooltip = new Tooltip(this._container, this._strings);
     if (opts.renderTooltip) this._tooltip.setRenderFn(opts.renderTooltip);
     this._hint = new Hint(this._container);
     if (opts.controls !== false) {
@@ -220,7 +222,7 @@ export class MondoGraph {
     }
     this._mergeGroups(data.groups);
     const graph = this._graph(), shown = new Set(graph.nodes.map(n => n.id)), name = this._nodeById.get(anchorId)?.label ?? anchorId;
-    const say = (n) => { if (n) this._mirror?.announce(this._strings.showing(n) + (this._sceneNodeById.has(anchorId) ? `: ${name}` : '')); };
+    const say = (n) => { if (n) this._mirror?.announce(this._strings.showing(n) + (this._sceneNodeById.has(anchorId) ? `: ${name}` : ''), [this._nodeById.get(anchorId)]); };
     if (this._layoutResult.cards || this._withheld.has(this._centerId)) {        // a tree or an ownership view has a place for everyone
       this._layAgain('follow');
       say(this._scene.nodes.filter(x => !before.has(x.id) && this._nodeById.has(x.id)).length);
@@ -396,7 +398,7 @@ export class MondoGraph {
       const langs = new Set(Object.keys(theme.langColors ?? {}));
       const types = new Set(Object.keys(theme.typeColors ?? {}));
       for (const e of this._all.edges) if (e.family != null) families.add(String(e.family));
-      for (const n of this._all.nodes) { if (n.lang != null) langs.add(String(n.lang)); if (n.type != null && theme.typeColors) types.add(String(n.type)); }
+      for (const n of this._all.nodes) { if (firstLang(n)) langs.add(String(firstLang(n))); if (n.type != null && theme.typeColors) types.add(String(n.type)); }
       const tokens = readThemeTokens((name) => cs.getPropertyValue(name), { families, langs, types });
       theme = mergeTheme(theme, tokens);
     }
@@ -447,9 +449,32 @@ export class MondoGraph {
   /**
    * Pan (and zoom out if needed) so that a node, or a list of nodes, is on screen and
    * clear of the buttons. `inset` is what covers the graph at its edges, such as an
-   * open drawer: {bottom: 280}.
+   * open drawer: {bottom: 280}. Once that is gone, `reveal(null)` takes the picture back: to
+   * the starting view, if it had that, with whatever has come since; else to where it was, unless
+   * something else has moved it or what was revealed would be out of sight there. Once the
+   * reader has moved it, it stays.
    */
-  reveal(id, inset) { this._reveal([id].flat().map(String), inset); }
+  reveal(id, inset) {
+    const r = this._renderer, same = (a, b) => Math.abs(a.scale / b.scale - 1) < 1e-3 && Math.hypot(a.panX - b.panX, a.panY - b.panY) < 0.5;
+    const last = this._aside, was = last && (last.auto || (same(last.to, r.viewTarget) && last.version === this._layoutVersion)) ? last : null;
+    this._aside = null;
+    if (id != null) {
+      const from = was?.from ?? r.viewTarget, auto = was?.auto ?? this._viewAuto, ids = [id].flat().map(String).filter(x => this._sceneNodeById.has(x));
+      this._reveal(ids, inset);
+      if (was || !same(from, r.viewTarget)) this._aside = { ...was, ids, from, auto, to: r.viewTarget, version: this._layoutVersion };
+      return;
+    }
+    if (!was) return;
+    const ids = was.ids.filter(x => this._sceneNodeById.has(x)), clear = (list, v) => list.every(x => this._isClear(x, r.W, r.H, v));
+    if (was.auto && this._fits()) {
+      this._home({ ...this._want, ...(was.opened && { opened: true }) });
+      for (const list of [ids, [r.focusedId].filter(x => this._sceneNodeById.has(x))]) if (!clear(list)) this._reveal(list);
+    } else if (clear(ids, was.from)) {
+      this._viewAuto = was.auto;
+      r.animateView(was.from, 300);
+      this._syncControls();
+    }
+  }
 
   /**
    * How a node is connected to the centre, over the links that are shown:
@@ -693,6 +718,7 @@ export class MondoGraph {
     r.families = result.family instanceof Map ? result.family : null;
     r.guide = kind === 'rings' ? { rx: Math.min(L.w, L.h) * L.stretch.x, ry: Math.min(L.w, L.h) * L.stretch.y } : null;
     r.captions = [];
+    this._headings = null;
     this._ways = this._arrows = null;
     this._buildScene(graph);
     this._letGo(graph, unsay);
@@ -750,14 +776,21 @@ export class MondoGraph {
       const crowd = n > 150, o = { W: w, H: h, cx: W / 2, cy: H / 2, gap: crowd ? 3 : 8 };
       if (crowd) seat(this._targets, shapes, o); else declutter(this._targets, shapes, { ...o, maxGrow: 2.2 });
     }
-    // A phone has no room for them: there the page's own legend has to do.
-    const labels = W >= 560 ? this._layoutOpts.sectorLabels : null;
+    const labels = this._layoutOpts.sectorLabels;
     if (!labels || !res.sectors) return;
     const r = this._renderer, textOf = typeof labels === 'function' ? labels : (f) => labels[f];
-    r.captions = placeCaptions(res.sectors, this._targets, shapes, {
-      cx: W / 2, cy: H / 2, sx: stretch.x, sy: stretch.y, familyOf: (id) => res.family.get(id),
-      text: (f) => { const t = textOf(f); return t ? { t: String(t), w: r.measure(String(t), `700 11.5px ${this._theme.font}`) } : null; },
-    });
+    const wide = (t) => r.measure(t, `700 ${CAPTION_PX}px ${this._theme.font}`);
+    const o = {
+      W, H, cx: W / 2, cy: H / 2, sx: stretch.x, sy: stretch.y, familyOf: (id) => res.family.get(id), edges: this._scene.edges,
+      text: (f) => {
+        const t = textOf(f);
+        if (!t) return null;
+        const lines = W < 560 ? inTwo(String(t), wide) : [String(t)];
+        return { t: String(t), lines, w: Math.max(...lines.map(wide)) };
+      },
+    };
+    r.captions = placeCaptions(res.sectors, this._targets, shapes, o);
+    this._headings = { ...o, first: r.captions };
   }
 
   _buildScene(graph) {
@@ -781,6 +814,7 @@ export class MondoGraph {
   /** Point every spring at its target; new nodes start at `origin` (or the centre; cards fade in where they belong). */
   _applyTargets(origin) {
     const r = this._renderer;
+    this._behind = null;
     const { W, H } = r.containerSize;
     const cx = W / 2, cy = H / 2;
     const reduced = r.reducedMotion;
@@ -830,8 +864,8 @@ export class MondoGraph {
 
   // ── Private: view ────────────────────────────────────────────────────────
 
-  /** World bounds of the given nodes (default: everything shown, with captions, outside names and hulls). */
-  _bounds(ids) {
+  /** World bounds of the given nodes, by default of everything shown: `all`, `bare` of the hulls, or only the nodes with their `names`. */
+  _bounds(ids, what = 'all') {
     const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     const add = (x0, y0, x1, y1) => { b.x0 = Math.min(b.x0, x0); b.y0 = Math.min(b.y0, y0); b.x1 = Math.max(b.x1, x1); b.y1 = Math.max(b.y1, y1); };
     const only = ids ? new Set(ids) : null;
@@ -842,30 +876,32 @@ export class MondoGraph {
     if (b.x0 > b.x1) return null;
     if (!only) {
       const r = this._renderer;
-      for (const c of r.captions) add(c.x - c.hw, c.y - 9, c.x + c.hw, c.y + 9);
+      if (what !== 'names') for (const c of r.captions) add(c.x - c.hw, c.y - c.hh - 1, c.x + c.hw, c.y + c.hh + 1);
       for (const p of r.labelPlacement.values()) if (p.box && !p.inside) add(p.box.x0, p.box.y0, p.box.x1, p.box.y1);
-      if (this._scene.groups.length) add(b.x0 - 12, b.y0 - 26, b.x1 + 12, b.y1 + 12);
+      if (what === 'all' && this._scene.groups.length) add(b.x0 - 12, b.y0 - 26, b.x1 + 12, b.y1 + 12);
     }
     return b;
   }
 
-  /** Whether the view buttons lie on top of a node (one of `ids`, if given). */
-  _covers(v, c, ids) {
+  /** Whether the view buttons lie on top of a node (one of `ids`, if given), or of one of `heads`. */
+  _covers(v, c, ids, heads = []) {
+    const under = (x, y, hw, hh) => (x + hw) * v.scale + v.panX > c.x0 && (x - hw) * v.scale + v.panX < c.x1 && (y + hh) * v.scale + v.panY > c.y0 && (y - hh) * v.scale + v.panY < c.y1;
     for (const [id, s] of this._shapes()) {
-      if (ids && !ids.has(id)) continue;
-      const t = this._targets.get(id), x = t.x * v.scale + v.panX, y = (t.y + s.dy) * v.scale + v.panY;
-      if (x + s.hw * v.scale > c.x0 && x - s.hw * v.scale < c.x1 && y + s.hh * v.scale > c.y0 && y - s.hh * v.scale < c.y1) return true;
+      const t = this._targets.get(id);
+      if ((!ids || ids.has(id)) && under(t.x, t.y + s.dy, s.hw, s.hh)) return true;
     }
-    return false;
+    return heads.some(h => under(h.x, h.y, h.hw, h.hh));
   }
 
   /**
    * The view that shows `box`; `whole` ignores readability. In order: everything, readable
-   * and clear of the buttons; the same a little smaller; everything, some of it under the
-   * buttons (`covered`); a part, beside the buttons if it is narrow or low enough for that.
-   * What the reader has just `opened` may make the picture a little smaller still.
+   * and clear of the buttons; the same a little smaller, and names perhaps not quite in the
+   * middle of the window; everything, some of it under the buttons (`covered`); a part, beside
+   * the buttons if it is narrow or low enough for that. What the reader has just `opened` may
+   * make the picture a little smaller still, and so may a small window (`tight`) before names are
+   * left out. `heads`: headings the buttons must not cover either.
    */
-  _fitFor(box, whole, opened) {
+  _fitFor(box, whole, opened, heads, tight) {
     const { W, H } = this._renderer.containerSize, small = W < 560 || H < 460, wall = Math.min(W, H * 1.7) >= 1700;
     const cards = !!this._layoutResult.cards, p = small ? 10 : 18, pad = { l: p, t: p, r: p, b: p };
     const o = {
@@ -873,14 +909,19 @@ export class MondoGraph {
       min: whole ? 0.02 : cards ? (W < 360 ? 0.84 : small ? 0.9 : 0.8) : (small ? 0.86 : 0.7), max: cards ? (wall ? 1.4 : 1.2) : (wall ? 1.7 : 1.4),
       part: whole || small ? undefined : cards ? 0.92 : 0.85,        // what does not fit anyway need not be tiny
     };
-    const c = this._controls?.box(W, H), free = (v) => !c || !this._covers(v, c), larger = (x, y) => y.scale - x.scale;
+    const c = this._controls?.box(W, H), free = (v) => !c || !this._covers(v, c, null, heads), larger = (x, y) => y.scale - x.scale;
     const v = fitTo(box, o);
     if (v.whole && free(v)) return v;
-    const less = small ? (opened ? 0.75 : cards ? 0.83 : 0.88) : 0.92, part = o.part ?? o.min;
+    const less = small ? (opened ? 0.75 : cards || tight ? 0.83 : 0.88) : 0.92, part = o.part ?? o.min;
     const beside = c ? [{ [c.left ? 'l' : 'r']: c.w }, { [c.top ? 't' : 'b']: c.h }].map(side => ({ ...pad, ...side })) : [];
     const roomy = beside.filter(q => H - q.t - q.b >= H / 2 && W - q.l - q.r >= W / 2);       // a narrow strip is no window
     const all = [pad, ...roomy].map(q => fitTo(box, { ...o, min: o.min * less, pad: q })).filter(x => x.whole).sort(larger);
-    if (all.length) return all.find(free) ?? { ...(v.whole ? v : all[0]), covered: true };
+    const side = all.find(free);
+    for (let max = cards ? 0 : all[0]?.scale; max > (side?.scale ?? o.min * less); max *= 0.98) {
+      const at = nudge(fitTo(box, { ...o, min: 0, max }), box, o, free);
+      if (at) return at;
+    }
+    if (all.length) return side ?? { ...(v.whole ? v : all[0]), covered: true };
     if (free(v)) return v;
     // A part: best where nothing comes under the buttons however far the reader scrolls.
     const room = (q, i) => (i ? (H - q.t - q.b) / (box.y1 - box.y0) : (W - q.l - q.r) / (box.x1 - box.x0));
@@ -890,18 +931,74 @@ export class MondoGraph {
     return [...views, ...most.map(q => fitTo(box, { ...o, pad: q }))].find(free) ?? v;
   }
 
+  /**
+   * The view to start with. A heading that the view buttons would hide, or that would lie outside the
+   * window, goes to another side of its names, and the picture may be larger then. Without room elsewhere
+   * the picture gets a little smaller instead; if that is too little, the heading is left out, because
+   * under the buttons it would only be in the way. Where little is missing for all names to be in sight,
+   * the outlines of groups get no room of their own, and then the headings.
+   */
+  _startView(whole, opened) {
+    const r = this._renderer, { W, H } = r.containerSize, head = this._headings, c = this._controls?.box(W, H) ?? { x0: W, y0: H, x1: W, y1: H };
+    const all = (v) => v.whole && !v.covered, fit = (what, heads, tight) => this._fitFor(this._bounds(null, what), whole, opened, heads, tight);
+    /** The first of these boxes that is shown whole and clear of the buttons. */
+    const first = (whats, heads, tight) => { for (const what of whats) { const v = fit(what, heads, tight); if (all(v)) return v; } };
+    const less = this._scene.groups.length ? ['bare'] : [];
+    if (head) r.captions = head.first;
+    this._box = this._bounds();
+    let v = fit();
+    if (!all(v)) {
+      const b = this._bounds(null, 'names'), { scale: s, panX, panY } = v;
+      const clear = b.x0 * s + panX >= 0 && b.y0 * s + panY >= 0 && b.x1 * s + panX <= W && b.y1 * s + panY <= H && !this._covers(v, c);
+      const rest = [...less, ...(head ? ['names'] : [])];
+      v = clear ? { ...v, clear } : first(rest) ?? first(rest, undefined, true) ?? v;
+    }
+    if (!head) return v;
+    const seen = ({ scale, panX, panY }) => {
+      const world = (x0, y0, x1, y1) => ({ x: ((x0 + x1) / 2 - panX) / scale, y: ((y0 + y1) / 2 - panY) / scale, hw: (x1 - x0) / 2 / scale, hh: (y1 - y0) / 2 / scale, rr: 0 });
+      const buttons = world(c.x0, c.y0, c.x1, c.y1), window = world(0, 0, W, H), under = (h) => gapBetween({ ...h, rr: 0 }, buttons) < 0;
+      return { buttons, window, under, hidden: r.captions.filter(h => under(h) || Math.abs(h.x - window.x) > window.hw - h.hw || Math.abs(h.y - window.y) > window.hh - h.hh) };
+    };
+    const { buttons, window, under, hidden } = seen(v);
+    if (!hidden.length) return v;
+    const moved = new Map(placeCaptions(this._layoutResult.sectors.filter(s => hidden.some(h => h.family === s.family)), this._targets, this._shapes(),
+      { ...head, placed: r.captions.filter(h => !hidden.includes(h)), window, buttons }).map(h => [h.family, h]));
+    if (hidden.some(h => !moved.has(h.family))) {
+      const smaller = first(['all', ...less], head.first);
+      if (smaller) return smaller;
+    }
+    r.captions = r.captions.map(h => (hidden.includes(h) ? moved.get(h.family) ?? (under(h) ? null : h) : h)).filter(Boolean);
+    this._box = this._bounds();
+    const next = fit();
+    return all(next) && (next.scale > v.scale || seen(v).hidden.length) && !seen(next).hidden.length ? next : v;
+  }
+
+  /** Where the first view shows every name, the words of areas are put where that view has room for them. */
+  _tellSight({ whole, clear, scale, panX, panY }) {
+    const r = this._renderer, { W, H } = r.containerSize, c = this._controls?.box(W, H), at = (p, pan) => Math.round((p - pan) / scale);
+    const world = (x0, y0, x1, y1) => ({ x0: at(x0, panX), y0: at(y0, panY), x1: at(x1, panX), y1: at(y1, panY) });
+    const sight = (whole || clear) && this._scene.groups.length ? { window: world(0, 0, W, H), buttons: c ? world(c.x0, c.y0, c.x1, c.y1) : null } : null;
+    if (JSON.stringify(sight) === JSON.stringify(r.sight)) return;
+    r.sight = sight;
+    r.invalidate();
+  }
+
   _home({ whole = false, animate = true, force = false, opened = false } = {}) {
+    const aside = this._aside;
+    this._aside = null;
     this._box = this._bounds();
     if (!force && !this._fits()) {
       // A page's own positions are shown where it put them, also after a layout that was fitted.
       if (this._fitted) this._renderer.animateView({ scale: 1, panX: 0, panY: 0 }, animate && this._shown ? 340 : 0);
       if (this._fitted) { this._viewAuto = true; this._moved = false; }
+      else this._aside = aside;            // the view stays where it is: reveal(null) can still take it back
       this._fitted = false;
       this._syncControls();
       return;
     }
-    if (!this._box) return;
-    const v = this._fitFor(this._box, whole, opened);
+    if (!this._box) { this._viewAuto = true; return; }          // nothing to show yet: what comes is shown as at the start
+    const v = this._startView(whole, opened);
+    this._tellSight(v);
     this._fitted = this._fits();
     this._viewAuto = true;
     this._moved = false;
@@ -916,6 +1013,7 @@ export class MondoGraph {
   _frameView(mode) {
     const r = this._renderer;
     this._gap = null;
+    r.sight = null;                        // of the picture before; _home() tells the new one
     if (mode === 'home') { this._home(); return; }
     if (mode.old) { this._reframe(mode); return; }
     if (typeof mode === 'object') {
@@ -926,10 +1024,9 @@ export class MondoGraph {
       const c = this._controls?.box(W, H), fresh = new Set(this._scene.nodes.filter(n => !mode.before.has(n.id)).map(n => n.id)), clear = (v) => !c || !this._covers(v, c, fresh);
       const seen = box.x0 * s + to.panX >= 0 && box.x1 * s + to.panX <= W && box.y0 * s + to.panY >= 0 && box.y1 * s + to.panY <= H && clear(to);
       // ... unless the whole picture was in view and only fits at another place or size.
-      if (!seen && this._viewAuto && this._allShown && this._fits()) {
-        const v = this._fitFor(box, false, true);
-        if (v.whole && clear(v)) { this._home({ opened: true }); return; }
-      }
+      const v = (this._viewAuto || this._aside?.auto) && this._allShown && this._fits() ? this._fitFor(box, false, true) : null, fits = !!v?.whole && clear(v);
+      if (!seen && this._viewAuto && fits) { this._home({ opened: true }); return; }
+      if (this._aside) this._aside = fits ? { ...this._aside, opened: true } : null;          // details are open: later, or not at all
       this._shiftWorld(at.x - mode.was.x, at.y - mode.was.y);
       if (seen) return;
       this._viewAuto = false;
@@ -1010,6 +1107,7 @@ export class MondoGraph {
     const r = this._renderer, { W, H } = r.containerSize;
     this._viewAuto = false;
     this._moved = true;
+    this._aside = null;
     if (this._fits() && this._box) v = this._keepOne(clampPan(v, this._box, W, H), W, H);
     if (ms) r.animateView(v, ms); else { r._viewAnim = null; r.setView(v); }
     this._syncControls();
@@ -1066,8 +1164,8 @@ export class MondoGraph {
   }
 
   /** Whether all of a node is in a window of this size, with no button on it. */
-  _isClear(id, W, H) {
-    const v = this._renderer.viewTarget, s = v.scale, k = this._shapes().get(id), p = this._targets.get(id), c = this._controls?.box(W, H);
+  _isClear(id, W, H, v = this._renderer.viewTarget) {
+    const s = v.scale, k = this._shapes().get(id), p = this._targets.get(id), c = this._controls?.box(W, H);
     const x = p.x * s + v.panX, y = (p.y + k.dy) * s + v.panY;
     return x - k.hw * s >= 0 && x + k.hw * s <= W && y - k.hh * s >= 0 && y + k.hh * s <= H && !(c && this._covers(v, c, new Set([id])));
   }
@@ -1110,9 +1208,13 @@ export class MondoGraph {
     this._shiftWorld(dx, dy);
     r.setView({ ...r.view, panX: r.view.panX + dx, panY: r.view.panY + dy });
     if (bar) {
+      const head = this._headings, along = (v) => ({ scale: v.scale, panX: v.panX + dx - dx * v.scale, panY: v.panY + dy - dy * v.scale });
       for (const [id, t] of this._targets) this._targets.set(id, { x: t.x, y: t.y + dy });
       for (const s of r.springNodes.values()) s.targetY += dy;
-      for (const c of r.captions) c.y += dy;
+      for (const c of new Set([...r.captions, ...(head?.first ?? [])])) c.y += dy;            // also where they stood before they made way for the buttons
+      if (head) { head.cy += dy; head.H = H; }
+      for (const q of [r.sight?.window, r.sight?.buttons]) if (q) { q.y0 += dy; q.y1 += dy; }
+      if (this._aside) Object.assign(this._aside, { from: along(this._aside.from), to: along(this._aside.to) });
       for (const { box } of r.labelPlacement.values()) if (box) { box.y0 += dy; box.y1 += dy; }
       if (this._box) { this._box.y0 += dy; this._box.y1 += dy; }
       r.invalidate();
@@ -1184,9 +1286,21 @@ export class MondoGraph {
       const sel = this._selectedEdgeId ? this._edgeById.get(this._selectedEdgeId) : null;
       if (sel) live.push(sel.from, sel.to);
       if (e.id === this._selectedEdgeId || live.includes(e.from) || live.includes(e.to)) return 1;
-      return typeof ef === 'number' ? ef : 0.12;
+      return typeof ef !== 'number' ? 0.12 : this._behindCards().has(e.id) ? Math.min(ef, 0.12) : ef;
     }
     return 1;
+  }
+
+  /** Straight lines between two others that run behind a third node: at more than a hint of a line, they would seem to begin or end there. */
+  _behindCards() {
+    if (this._behind) return this._behind;
+    const r = this._renderer, cards = [], lines = [];
+    for (const n of this._scene.nodes) { const at = this._targets.get(n.id); if (at) { const { hw, hh, rr } = r.lookOf(n); cards.push({ id: n.id, hw, hh, rr, x: at.x, y: at.y }); } }
+    for (const e of this._scene.edges) {
+      const a = this._targets.get(e.from), b = this._targets.get(e.to);
+      if (a && b && !r.routes?.has(e.id)) lines.push({ id: e.id, from: e.from, to: e.to, ax: a.x, ay: a.y, bx: b.x, by: b.y });
+    }
+    return (this._behind = linesThrough(lines, cards));
   }
 
   /** What the links of a card say, in full: every share or charge. */
@@ -1230,7 +1344,6 @@ export class MondoGraph {
     return (this._ways = way);
   }
 
-  /** A card that is listed a second time belongs to the owner it is listed with; anybody else to themselves. */
   /** In trees and ownership views: the links by which a card hangs on the next one towards the centre. */
   _reasonOf(id) {
     const way = this._layoutResult.nav === 'spatial' ? this._waysHome().get(id) : null;
@@ -1240,6 +1353,7 @@ export class MondoGraph {
     return { edge: edges[0], edges, anchor: this._sceneNodeById.get(way.prev) };
   }
 
+  /** A card that is listed a second time belongs to the owner it is listed with; anybody else to themselves. */
   _listedWith(id) { return (this._nodeById.has(id) ? null : this._sceneNodeById.get(id)?.by) ?? id; }
 
   /** Highlight how the node in hand (hovered, focused or selected) is connected to the centre. */
@@ -1493,7 +1607,9 @@ export class MondoGraph {
       }
       if (press && e.buttons !== 0) {
         if (!dragged) {
-          if (Math.hypot(p.x - press.x, p.y - press.y) <= (this._isTouch ? DRAG_TOUCH : DRAG_MOUSE)) return;
+          const dx = Math.abs(p.x - press.x), dy = Math.abs(p.y - press.y);
+          if (Math.hypot(dx, dy) <= (this._isTouch ? DRAG_TOUCH : DRAG_MOUSE)) return;
+          if (this._isTouch && dy > dx && this._cooperative()) return;      // the page scrolls with it: the browser is about to say so
           dragged = true;
           this._hover(null);
           canvas.style.cursor = 'grabbing';
@@ -1607,7 +1723,7 @@ export class MondoGraph {
       if (node.type === 'stub' && !this._opts.renderTooltip && !this._nodeById.has(node.id)) {
         const s = this._strings, name = this._nodeById.get(node.of)?.label ?? '', card = this._layoutResult.cards?.get(node.id);
         const what = escapeHtml(!node.toggle ? s.more(node.count, '') : node.open ? s.hide(name) : s[node.toggle](node.count, name));
-        this._tooltip.showHTML(card?.face ? `${defaultTooltip(card.face, this._said(card))}<div class="mg-dim">${what}</div>` : what, x, y);
+        this._tooltip.showHTML(card?.face ? `${defaultTooltip(card.face, this._said(card), this._strings)}<div class="mg-dim">${what}</div>` : what, x, y);
         return;
       }
       // A card already says it all, unless its text was cut or it is drawn small.

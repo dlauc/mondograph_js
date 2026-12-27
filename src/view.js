@@ -28,6 +28,18 @@ export function fitTo(b, v) {
   };
 }
 
+/** `view`, moved within the room that is left round `b` as little as it takes for `ok`; undefined where that does not help. `v` as in fitTo(). */
+export function nudge(view, b, v, ok) {
+  const s = view.scale, most = {
+    panX: [v.pad.l - b.x0 * s, v.W - v.pad.r - b.x1 * s], panY: [v.pad.t - b.y0 * s, v.H - v.pad.b - b.y1 * s],
+  };
+  if (ok(view)) return view;
+  for (let k = 1; k <= 8; k++) for (const axis of ['panY', 'panX']) for (const end of most[axis]) {
+    const moved = { ...view, [axis]: view[axis] + (end - view[axis]) * k / 8 };
+    if (ok(moved)) return moved;
+  }
+}
+
 /** Pan limits: at least `keep` px of the content stay on screen. */
 export function clampPan(view, b, W, H, keep = 80) {
   const { scale } = view;

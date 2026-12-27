@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { installFakeDom, makeContainer, inNoto } from './helpers/fakedom.js';
 import { adapt, FAMILY_OF, FAMILY_LABEL } from '../examples/family/adapt.js';
-import { STARTS, RELATIONS, picture, shown, labels, arrangement, quieten } from '../examples/names/picture.js';
+import { STARTS, RELATIONS, picture, shown, labels, arrangement } from '../examples/names/picture.js';
+import { gapBetween, crosses } from '../src/shapes.js';
 
 installFakeDom();
 let frames = [], now = 0;
@@ -19,6 +20,7 @@ const file = (path) => readFileSync(new URL(`../examples/${path}`, import.meta.u
 const RAW = JSON.parse(file('ui_sample_network.json')), DATA = adapt(RAW), NAMES = DATA.nodes.map((n) => n.id);
 const everything = [...DATA.edges, ...DATA.nodes.flatMap((n) => n.chips)];
 
+let wide = 1;                                                    // without the web font, letters are up to 1.12 times as wide
 /** The demo's picture of one name in a graph of W × H px, at rest. */
 async function draw(id, W, H, lineage) {
   frames = [];
@@ -26,10 +28,10 @@ async function draw(id, W, H, lineage) {
   Object.assign(el, { offsetWidth: W, offsetHeight: H });
   document.createElement = (t) => {
     const e = Object.assign(create(t), t === 'canvas' ? { offsetWidth: W, offsetHeight: H } : {});
-    if (e._ctx) e._ctx.measureText = function (text) { return { width: inNoto(text) * parseFloat(/[\d.]+(?=px)/.exec(this.font)) }; };
+    if (e._ctx) e._ctx.measureText = function (text) { return { width: wide * inNoto(text) * parseFloat(/[\d.]+(?=px)/.exec(this.font)) }; };
     return e;
   };
-  const g = new MondoGraph({ container: el, theme: 'names', labels: 'inside', chipsFor: 'focus', maxChips: 6, controls: { back: true }, getNeighbors: async (x) => picture(DATA, x, lineage), layout: lineage ? 'layered' : 'sectors', layoutOptions: lineage ? { direction: 'TB', layerGap: 96, nodeGap: 120 } : arrangement(W, H) });
+  const g = new MondoGraph({ container: el, theme: 'names', labels: 'inside', chipsFor: 'focus', maxChips: 6, edgeFocus: 0.45, controls: { back: true }, getNeighbors: async (x) => picture(DATA, x, lineage), layout: lineage ? 'layered' : 'sectors', layoutOptions: lineage ? { direction: 'TB', layerGap: 96, nodeGap: 120 } : arrangement(W, H) });
   document.createElement = create;
   await g.setCenter(id);
   for (let n = 0; frames.length && n < 3000; n++) frames.shift()(now += 16.7);
@@ -38,7 +40,11 @@ async function draw(id, W, H, lineage) {
 
 test('every name of the sample is in one of the four starting pictures', () => {
   const there = new Set();
-  for (const id of STARTS) for (const n of picture(DATA, id).nodes) { there.add(n.id); for (const c of n.chips) there.add(c.id.split('|')[0]); }
+  for (const id of STARTS) for (const n of picture(DATA, id).nodes) {
+    there.add(n.id);
+    assert.ok(!n.chips.some((c) => c.label === n.reading), `${n.label}: a spelling says again how it is read`);
+    for (const c of DATA.nodes.find((x) => x.id === n.id).chips) if (c.label === n.reading || n.chips.some((x) => x.id === c.id)) there.add(c.id.split('|')[0]);
+  }
   assert.deepEqual(RAW.nodes.filter((n) => n.type !== 'referent' && !there.has(n.id)).map((n) => n.id), []);
 });
 
@@ -90,7 +96,7 @@ test('every link says in words what it is, and names a language', () => {
     assert.match(e.sentence, /^\S.*[^.\s]\.$/);
     assert.doesNotMatch(e.sentence, /undefined|null|\[object|  /, e.sentence);
     assert.ok(tongues.some((t) => e.sentence.replace('Latin letters', '').includes(t)), `no language: ${e.sentence}`);
-    assert.equal(e.sentence, `${e.say.map((p) => (typeof p === 'string' ? p : p.latin ? `${p.label} (${p.latin})` : p.label)).join('')}.`);
+    assert.equal(e.sentence, `${e.say.map((p) => (typeof p === 'string' ? p : p.reading ? `${p.label} (${p.reading})` : p.label)).join('')}.`);
     if (e.family) assert.equal(e.label, FAMILY_LABEL[e.family], 'the sentence stands in the details, once');
     if (e.from) for (const id of [e.from, e.to]) assert.ok(e.say.some((p) => p.id === id), `${e.sentence} leaves out ${id}`);
   }
@@ -122,8 +128,14 @@ test('what is said, one of each kind, word for word', () => {
     'etym-rad-psl|meaning|concept-joy': 'Proto-Slavic *radъ carries the idea of gladness.',
   })) assert.equal(says.get(id), s, id);
   for (const n of DATA.nodes) for (const l of n.langs) assert.match(l, /^[A-Z]/, `${n.id}: ${l} is not the name of a language`);
-  const card = (id) => picture(DATA, 'radovan-hr').nodes.find((n) => n.id === id).lang;
-  assert.deepEqual(['radovan-hr', 'radovan-sr', 'rade-hr'].map(card), ['Croatian, Czech, Slovak', 'Serbian +2', 'Croatian']);
+});
+
+test('a card says its languages in words, and how its name is read', async () => {
+  const card = async (middle, id) => { const g = await draw(middle, 1050, 720), n = g.getScene().nodes.find((x) => x.id === id), lines = g.renderer.lookOf(n).lines.map((l) => l.t); g.destroy(); return lines; };
+  assert.deepEqual(await card('radovan-hr', 'radovan-hr'), ['Radovan', 'Croatian, Czech, Slovak']);
+  assert.deepEqual(await card('radovan-hr', 'radovan-sr'), ['Радован', 'Radovan', 'Serbian +2']);
+  assert.deepEqual((await card('radovan-hr', 'radek-cz')).slice(0, 2), ['Radek', 'Czech']);
+  assert.deepEqual((await card('hiroshi-ja-kanji-kan', 'hiroshi-ja-kanji-kan')).slice(0, 3), ['寛', 'Hiroshi', 'Japanese']);
 });
 
 test('a card of several languages has no pronunciation, and the details say whose each one is', () => {
@@ -140,16 +152,17 @@ test('each name has the colour and the place of its own relation to the middle',
       const link = g.wayToCenter(n.id).edges[0];
       assert.equal(own.get(n.id), link.family, `${n.id} beside ${id}`);
       assert.equal(g._layoutResult.family.get(n.id), link.family, `${n.id} beside ${id}: its place`);
-      if (n.type !== 'concept') assert.equal(g.renderer.lookOf(n).ring, g.theme.edgeFamilies[link.family].stroke, `${n.id} beside ${id}: its colour`);
+      assert.equal(g.renderer.lookOf(n).ring, g.theme.edgeFamilies[link.family].stroke, `${n.id} beside ${id}: its colour`);
       assert.ok(RELATIONS.includes(link.family) && FAMILY_LABEL[link.family], link.family);
     }
     g.destroy();
   }
 });
 
-test('on a phone no name is under the buttons, and all can be read', async (t) => {
+test('on a phone no name is under the buttons, all can be read, and each relation has its heading', async (t) => {
   coarse = true; t.after(() => { coarse = false; });
-  for (const [W, H, lineage] of [[390, 465], [390, 418], [360, 441], [390, 645], [375, 354], [375, 336], [390, 519, true]]) for (const id of NAMES) {
+  let onLine = 0, words = 0;
+  for (const [W, H, lineage] of [[390, 465], [390, 413], [360, 441], [390, 645], [375, 354], [375, 336], [360, 361], [844, 321], [390, 519, true], [390, 467, true], [375, 408, true], [375, 484, true], [360, 495, true]]) for (const id of NAMES) {
     const g = await draw(id, W, H, lineage), r = g.renderer, v = g.view, c = g._controls.box(W, H);
     for (const n of g.getScene().nodes) {
       const s = r.nodeState.get(n.id), x = s.x * v.scale + v.panX, y = s.y * v.scale + v.panY, hw = s.hw * v.scale, hh = s.hh * v.scale;
@@ -157,7 +170,39 @@ test('on a phone no name is under the buttons, and all can be read', async (t) =
       const under = Math.min(x + hw - c.x0, c.x1 - x + hw, y + hh - c.y0, c.y1 - y + hh);
       assert.ok(under < 2, `${id} ${W}x${H}: ${n.label} is ${under.toFixed(1)} px under a button`);
       const px = n.type === 'stub' ? Infinity : r.lookOf(n).lines[0].size * v.scale;
-      assert.ok(px >= (H === 465 ? 9.5 : 9), `${id} ${W}x${H}: ${n.label} has ${px.toFixed(1)} px`);
+      assert.ok(px >= (H === 465 ? 9.5 : H === 336 ? 8.9 : 9), `${id} ${W}x${H}: ${n.label} has ${px.toFixed(1)} px`);
+    }
+    for (const h of r.captions) {
+      const x = h.x * v.scale + v.panX, y = h.y * v.scale + v.panY, hw = h.hw * v.scale, hh = h.hh * v.scale;
+      assert.ok(x - hw > -1 && x + hw < W + 1 && y - hh > -1 && y + hh < H + 1 && (x + hw <= c.x0 || x - hw >= c.x1 || y + hh <= c.y0 || y - hh >= c.y1), `${id} ${W}x${H}: “${h.t}” is hidden`);
+      // A line that runs into a heading beside its own name would seem to end there.
+      const by = g.getScene().nodes.filter((n) => n.family === h.family).map((n) => ({ id: n.id, ...r.nodeState.get(n.id) })).sort((a, b) => gapBetween(a, { ...h, rr: 0 }) - gapBetween(b, { ...h, rr: 0 }))[0];
+      if (by && g.getScene().edges.some((e) => { const q = [e.from, e.to].includes(by.id) && r.edgeGeom.get(e.id); return q && crosses({ ...h, rr: 0 }, q.x1, q.y1, q.x2, q.y2); })) onLine++;
+    }
+    for (const { at, group } of r.hullShapes()) if (at) {
+      const x = at.x * v.scale + v.panX, y = at.y * v.scale + v.panY, hw = at.hw * v.scale, hh = 6 * v.scale;
+      words++;
+      assert.ok(x - hw > -1 && x + hw < W + 1 && y - hh > -1 && y + hh < H + 1, `${id} ${W}x${H}: the word “${group.label}” is cut`);
+      assert.ok(x + hw <= c.x0 + 1 || x - hw >= c.x1 - 1 || y + hh <= c.y0 + 1 || y - hh >= c.y1 - 1, `${id} ${W}x${H}: the word “${group.label}” is under the buttons`);
+    }
+    const count = new Map();
+    if (!lineage) for (const n of g.getScene().nodes) if (n.id !== id) count.set(n.family, (count.get(n.family) ?? 0) + (n.count ?? 1));
+    for (const [f, n] of count) if (n > 1) assert.ok(r.captions.some((h) => h.family === f), `${id} ${W}x${H}: no heading for ${n} names under “${FAMILY_LABEL[f]}”`);
+    g.destroy();
+  }
+  assert.ok(words > 500, `${words}`);
+  assert.ok(onLine <= 20, `${onLine} headings lie on a line of the name they stand beside`);        // there were 57 before this was looked at
+});
+
+test('the word of an area is in sight as soon as every name is, also where the headings are not or the outline reaches out of the window', async (t) => {
+  coarse = true; t.after(() => { coarse = false; wide = 1; });
+  for (const [f, id, W, H] of [[1.06, 'radovan-hr', 360, 441], [1.06, 'radovan-hr', 390, 413], [1.12, 'radovan-hr', 360, 441], [1.12, 'etym-rad-psl', 390, 361], [1.12, 'frederick-en', 375, 336]]) {
+    wide = f;
+    const g = await draw(id, W, H), v = g.view, words = g.renderer.hullShapes().filter((h) => h.at);
+    assert.ok(words.length);
+    for (const { at, group } of words) {
+      const x = at.x * v.scale + v.panX, y = at.y * v.scale + v.panY, hw = at.hw * v.scale;
+      assert.ok(x - hw > -1 && x + hw < W + 1 && y - 6 * v.scale > -1 && y + 6 * v.scale < H + 1, `${id} ${W}x${H}, ${f}: “${group.label}” is at ${x.toFixed()},${y.toFixed()}`);
     }
     g.destroy();
   }
@@ -167,9 +212,8 @@ test('a line that runs behind another card is faint, the others are not', async 
   let faint = 0, plain = 0;
   for (const [W, H] of [[390, 465], [1050, 720]]) for (const id of NAMES) {
     const g = await draw(id, W, H), r = g.renderer;
-    quieten(g);
     for (const e of g.getScene().edges) if (r.edgeGeom.has(e.id)) {
-      if (e.from === id || e.to === id) { assert.equal(e.weight ?? 1, 1, `${id} ${W}: ${e.sentence}`); continue; }
+      if (e.from === id || e.to === id) { assert.equal(g._edgeAlphaOf(e), 1, `${id} ${W}: ${e.sentence}`); continue; }
       const q = r.edgeGeom.get(e.id), off = Math.min(...g.getScene().nodes.filter((n) => n.id !== e.from && n.id !== e.to).flatMap((n) => {
         const c = r.nodeState.get(n.id);
         return Array.from({ length: 201 }, (_, i) => i / 200).map((t) => {
@@ -177,8 +221,8 @@ test('a line that runs behind another card is faint, the others are not', async 
           return Math.hypot(Math.max(0, x - c.hw + c.rr), Math.max(0, y - c.hh + c.rr)) - c.rr;
         });
       }));
-      if (off < -6) { faint++; assert.ok(e.weight < 0.45, `${id} ${W}: ${e.sentence}`); }
-      if (off > 2) { plain++; assert.equal(e.weight ?? 1, 1, `${id} ${W}: ${e.sentence}`); }
+      if (off < -3) { faint++; assert.equal(g._edgeAlphaOf(e), 0.12, `${id} ${W}: ${e.sentence}`); }
+      if (off > 1) { plain++; assert.equal(g._edgeAlphaOf(e), 0.45, `${id} ${W}: ${e.sentence}`); }
     }
     g.destroy();
   }

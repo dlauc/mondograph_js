@@ -2,41 +2,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { installFakeDom, FakeElement } from './helpers/fakedom.js';
+import { openPage } from './helpers/page.js';
 
 const RAW = readFileSync(new URL('../examples/ui_sample_network.json', import.meta.url), 'utf8');
-const document = installFakeDom(), parts = {}, el = (tag, o = {}) => Object.assign(new FakeElement(tag), o), $ = (sel) => (parts[sel] ??= el('div'));
-let frames = [], now = 0;
-document.querySelector = $;
-document.documentElement = el('html');
-document.documentElement.style.setProperty = () => {};
-document.documentElement.dataset.theme = 'light';
-Object.assign($('#graph'), { offsetWidth: 950, offsetHeight: 694, clientWidth: 950, clientHeight: 694, cssVars: {} }).dataset.made = 'Sample data. Tap a name.';
-const panel = $('#panel'), classes = new Set();
-for (const [tag, o] of [['button', { className: 'close' }], ['div', {}]]) panel.appendChild(el(tag, o));
-panel.classList = { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c), toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) };
-window.addEventListener = window.removeEventListener = () => {};
-const watching = new Set();
-Object.assign(globalThis, {
-  ResizeObserver: class { constructor(fn) { this.fn = fn; } observe() { watching.add(this.fn); } disconnect() { watching.delete(this.fn); } },
-  matchMedia: window.matchMedia, location: { search: '' }, parent: window, addEventListener() {}, fetch: async () => ({ json: async () => JSON.parse(RAW) }),
-  requestAnimationFrame: (fn) => frames.push(fn), cancelAnimationFrame() { frames = []; },
-});
-const rest = async () => { for (let n = 0; n < 400; n++) { await null; frames.shift()?.(now += 16.7); } };
-const press = async (sel, data) => { $(sel).onclick({ target: { closest: () => ({ dataset: data, setAttribute() {} }) } }); await rest(); };
+const { document, $, rest, isOpen, close, text, press, click, turn } = openPage(950, 694, { json: RAW });
+$('#graph').dataset.made = 'Sample data. Tap a name.';
 const go = async (id) => { await window.graph.setCenter(id); await rest(); };
-const click = async (x, y) => {
-  const c = window.graph.renderer.canvas, s = window.graph.toScreen(x, y), at = { clientX: s.x, clientY: s.y };
-  c.dispatch('pointerdown', { pointerId: 1, ...at }); c.dispatch('pointerup', { pointerId: 1 }); c.dispatch('click', at);
-  await rest();
-};
-/** The window has another size. */
-const turn = async (W, H) => {
-  for (const e of [$('#graph'), window.graph.renderer.canvas]) Object.assign(e, { offsetWidth: W, offsetHeight: H, clientWidth: W, clientHeight: H });
-  for (const fn of watching) fn([{ contentRect: { width: W, height: H } }]);
-  await rest();
-};
-const text = () => panel.children[1].innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const picker = () => [...$('#other').innerHTML.matchAll(/value="([^"]+)"/g)].map((m) => m[1]), rows = () => [...$('#list').innerHTML.matchAll(/data-label="How">(.*?)<\/td>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
 // The web font is on its way when the page starts and, as in Safari, nobody says when it is there.
 let arrive;
@@ -66,18 +37,18 @@ test('the page: details of a name and of a line say each thing once', async () =
   const g = window.graph, at = g.positionOf('radek-cz'), line = g.renderer.edgeGeom.get('radek-cz|hypocorism-of|radovan-hr'), start = { ...g.view };
   await click(at.x, at.y);
   assert.match(text(), /^Radek Czech · masculine .*How it is related to Radovan Radek is a Czech pet form of Radovan and of other names\. Short and pet forms Put Radek in the middle$/);
-  assert.ok(classes.has('open'));
+  assert.ok(isOpen());
   g.reveal('radek-cz', { bottom: 500 }); await rest();                       // as if the details covered it
   assert.notDeepEqual(g.view, start);
-  panel.children[0].onclick({}); await rest();
-  assert.ok(!classes.has('open') && !g.selectedNode);
+  await close();
+  assert.ok(!isOpen() && !g.selectedNode);
   for (const k of ['panX', 'panY', 'scale']) assert.ok(Math.abs(g.view[k] - start[k]) < 0.01, 'the picture stays aside');
   assert.match(text(), /^Radovan Croatian, Czech, Slovak · masculine Meaning: “joyful, gladdened” Pronounced \/râdoʋaːn\/ in Croatian, .* in Slovak .*Click any other name/, 'beside the graph, the middle name again');
   await click(line.mx, line.my);
   assert.equal(text(), 'Short and pet forms Radek is a Czech pet form of Radovan and of other names.');
   $('#other').onchange({ target: { value: 'radovan-sr' } }); await rest();
   assert.match(text(), /^Радован \( Radovan \) Serbian, Bulgarian, Macedonian · masculine .*Pronounced \/râdoʋaːn\/ in Serbian/);
-  panel.children[0].onclick({}); await rest();
+  await close();
 });
 
 test('the page: a relation switched off leaves the picture, the picker and the list', async () => {

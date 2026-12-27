@@ -236,6 +236,24 @@ test('two fingers zoom around their middle', () => {
   t(1, 300, 'pointerup'); t(2, 500, 'pointerup');
 });
 
+test('one finger up or down scrolls the page and leaves the picture alone; sideways, or where the page does not scroll, it moves the picture', () => {
+  const move = (path, o) => {
+    make(o); rest(); g.zoomTo(3, 400, 300); rest();
+    const v = { ...g.view }, t = (type, [x, y]) => canvas().dispatch(type, { clientX: x, clientY: y, pointerId: 1, pointerType: 'touch', button: 0, buttons: 1 });
+    t('pointerdown', path[0]); for (const p of path.slice(1)) t('pointermove', p);
+    t('pointercancel', path.at(-1));
+    return [Math.round(g.view.panX - v.panX), Math.round(g.view.panY - v.panY)];
+  };
+  scrolls = true;
+  assert.deepEqual(move([[400, 300], [402, 318], [403, 340]]), [0, 0]);
+  assert.match(el.querySelector('.mg-hint').textContent, /two fingers/);
+  assert.deepEqual(move([[400, 300], [430, 305], [460, 310]]), [60, 10]);
+  assert.deepEqual(move([[400, 300], [420, 312], [440, 324]]), [40, 24], 'more sideways than down');
+  assert.deepEqual(move([[400, 300], [402, 318], [403, 340]], { gestures: 'greedy' }), [3, 40]);
+  scrolls = false;
+  assert.deepEqual(move([[400, 300], [402, 318], [403, 340]]), [3, 40]);
+});
+
 test('wayToCenter: every step between a node and the centre, over what is shown', () => {
   const w = g.wayToCenter('far');
   assert.deepEqual([w.nodes.map(n => n.id), w.edges.map(e => e.id)], [['far', 'n3', 'a'], ['x', 'e3']]);

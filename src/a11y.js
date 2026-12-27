@@ -17,7 +17,7 @@
 // Keys on an edge/chip: Enter/Space activate (onEdgeSelect / onChipSelect),
 //                  Esc returns to its node.
 
-import { resolveStrings } from './strings.js';
+import { resolveStrings, languagesOf, namesIn } from './strings.js';
 import { kinOf } from './layouts/kinship.js';
 import { tieOf, shareText } from './layouts/ownership.js';
 import { lifeSpan, nameOf } from './renderers/card.js';
@@ -34,12 +34,12 @@ export function defaultDescribeNode(node, ctx = {}) {
   const s = ctx.strings ?? EN;
   if (node.type === 'stub' && node.toggle === 'also') return [s.also(1, ctx.ofLabel ?? node.label), node.share].filter(Boolean).join(', ');
   if (node.type === 'stub' && node.toggle) return node.open ? s.hide(ctx.ofLabel ?? '') : s[node.toggle](node.count, ctx.ofLabel ?? '');
+  const links = ctx.edge && ctx.anchor ? (ctx.edges ?? [ctx.edge]).map((e) => String((ctx.describeEdge ?? defaultDescribeEdge)(e, ctx) ?? '')).filter(Boolean) : null;
   const parts = [node.type === 'stub' && !(node.count == null && node.label) ? s.more(node.count ?? '', ctx.familyLabel ?? (node.family && node.family !== 'holds' ? node.family : '')).trim() : nameOf(node)];
-  const about = [lifeSpan(node).replace(/^\* /, `${s.born} `).replace(/^† /, `${s.died} `), node.sub, node.note].filter(Boolean);
+  const about = [links?.some((t) => t.includes(`${nameOf(node)} (${node.reading})`)) ? '' : node.reading, lifeSpan(node).replace(/^\* /, `${s.born} `).replace(/^† /, `${s.died} `), node.sub, node.note].filter(Boolean);
   if (node.type !== 'stub') parts.push(...about.filter((x, i) => about.indexOf(x) === i));
   if (ctx.isCenter) parts.push(s.centre);
-  if (ctx.edge && ctx.anchor) for (const e of ctx.edges ?? [ctx.edge]) parts.push((ctx.describeEdge ?? defaultDescribeEdge)(e, ctx));
-  else if (node.lang) parts.push(String(node.lang));
+  parts.push(...(links ?? languagesOf(node, s)));
   if (ctx.index != null && ctx.total != null) parts.push(s.of(ctx.index, ctx.total));
   return parts.join(', ');
 }
@@ -51,7 +51,7 @@ export function defaultDescribeEdge(edge, ctx = {}) {
   const tie = read === 'holds' && edge.label && edge.share == null && !/\d/.test(edge.label) ? null : read;      // "shares a root" is no share
   const extra = [];
   if (edge.provenance && !(edge.provenance === 'recorded' && (kin || tie))) extra.push(edge.provenance);
-  if (edge.certainty === 'uncertain') extra.push('uncertain');
+  if (edge.certainty === 'uncertain') extra.push(s.uncertain ?? 'uncertain');
   if (edge.status && edge.status !== 'open') extra.push(edge.status);
   const tail = extra.length ? ` (${extra.join(', ')})` : '';
   // Kinship and ownership read differently from each end; say it from this node's side.
@@ -64,8 +64,11 @@ export function defaultDescribeEdge(edge, ctx = {}) {
     if (tie === 'charge') return (first ? s.chargeOn(edge.label, other) : `${edge.label ?? s.chargeOn('', '').trim()}, ${other}`) + tail;
     if (tie === 'heir') return say((first ? s.heirOf : s.hasHeir)(other));
   }
-  const rel = edge.label ?? String(edge.family ?? edge.type ?? 'related').replace(/[-_]/g, ' ');
-  return (other ? `${rel} ${other}` : rel) + tail;
+  const label = String(edge.label ?? '').trim() || null, rel = label ?? edge.family ?? edge.type, words = label ?? String(rel).replace(/[-_]/g, ' ');
+  if (rel == null) return (s.related ?? EN.related)(other) + tail;
+  // A label or a type is read from → to. Said from the other end it would turn round: "Rade short for Radovan", not "Radovan, short for Rade".
+  if (other && edge.directed !== false && rel !== edge.family && edge.to === ctx.node?.id && edge.from !== edge.to) return `${other} ${words} ${nameOf(ctx.node)}${tail}`;
+  return (other ? `${words} ${other}` : words) + tail;
 }
 
 export class A11yMirror {
@@ -84,8 +87,9 @@ export class A11yMirror {
     this.root = document.createElement('div');
     this.root.className = 'mg-a11y';
     this.root.setAttribute('role', 'application');
-    this.root.setAttribute('aria-roledescription', opts.roleDescription ?? 'graph');
-    this.root.setAttribute('aria-label', opts.label ?? 'Graph');
+    const what = this.s.graph ?? EN.graph;
+    this.root.setAttribute('aria-roledescription', opts.roleDescription ?? what.toLowerCase());
+    this.root.setAttribute('aria-label', opts.label ?? what);
     this.root.style.cssText = HIDDEN;
     this.list = document.createElement('ul');
     this.list.setAttribute('role', 'list');
@@ -136,7 +140,7 @@ export class A11yMirror {
   sync(recentring = false) {
     const { nodes, centerId } = this.host.getScene();
     const hadFocus = this.hasFocus;
-    const keep = new Set();
+    const keep = new Set(), byId = new Map(nodes.map(n => [n.id, n]));
     for (const n of nodes) {
       keep.add(n.id);
       let it = this.items.get(n.id);
@@ -153,8 +157,9 @@ export class A11yMirror {
         this.items.set(n.id, it);
         this.list.appendChild(li);     // existing items are never moved: moving blurs focus
       }
-      const isCenter = n.id === centerId, text = this._describeNode(n, { ...this.host.reasonOf?.(n.id), isCenter });
-      if (it.text !== text) it.btn.textContent = it.text = text;
+      const isCenter = n.id === centerId, reason = this.host.reasonOf?.(n.id), text = this._describeNode(n, { ...reason, isCenter });
+      // The word for its language is no name: "Otto, German" next to somebody called German.
+      if (it.text !== text) this._write(it.btn, it.text = text, [n, ...(reason?.anchor ? [reason.anchor] : [...languagesOf(n, this.s).map((label) => ({ label })), byId.get(centerId)]), byId.get(n.of)]);
       if (it.isCenter !== isCenter) {
         it.isCenter = isCenter;
         if (isCenter) it.btn.setAttribute('aria-current', 'true'); else it.btn.removeAttribute('aria-current');
@@ -193,7 +198,7 @@ export class A11yMirror {
     const c = nodes.find(n => n.id === centerId);
     if (c) {
       const total = this.host.neighbours(centerId).filter(x => x.edge).length;
-      this.announce(`${this._describeNode(c, { isCenter: true })}, ${this.s.linked(total)}`);
+      this.announce([this._describeNode(c, { isCenter: true }), this.s.linked(total)].filter(Boolean).join(', '), [c]);
     }
   }
 
@@ -204,7 +209,7 @@ export class A11yMirror {
     this._details();
     if (move) this.items.get(id).btn.focus({ preventScroll: true });
     this.host.setFocus(id);
-    if (announce) this.announce(this._contextText(id, from));
+    if (announce) this.announce(this._contextText(id, from), this._pair(id, from));
     return true;
   }
 
@@ -254,7 +259,7 @@ export class A11yMirror {
       b.type = 'button';
       b.className = 'mg-detail mg-edge';
       b.dataset.edgeId = edge.id;
-      b.textContent = `${this.s.link}: ${node.label} – ${other?.label ?? otherId}: ${this._describeEdge(edge, { anchor: other, node })}`;
+      this._write(b, `${this.s.link}: ${node.label} – ${other?.label ?? otherId}: `, [node, other], this._describeEdge(edge, { anchor: other, node }) ?? '', [other, node]);
       if (drawer) { b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', drawer); }
       it.li.appendChild(b);
     }
@@ -264,7 +269,7 @@ export class A11yMirror {
       b.className = 'mg-detail mg-chip';
       b.dataset.chipId = chip.id;
       const st = chip.status && chip.status !== 'open' ? ` (${chip.status})` : '';
-      b.textContent = chip.overflow ? this.s.spellings(chip.count) : `${this.s.spelling}: ${chip.label}${st}`;
+      this._write(b, chip.overflow ? this.s.spellings(chip.count) : `${this.s.spelling}: ${chip.label}${st}`, [{ lang: node.lang, ...chip }]);
       if (drawer) { b.setAttribute('aria-haspopup', 'dialog'); b.setAttribute('aria-controls', drawer); }
       it.li.appendChild(b);
     }
@@ -341,7 +346,7 @@ export class A11yMirror {
         e.preventDefault();
         if (id === this.anchorId) { step(1); break; }
         const nbs = this.host.neighbours(id).filter(x => x.id !== this.anchorId);
-        if (!nbs.length) { this.announce(`${this._contextText(id)}; ${this.s.noFurther}`); break; }
+        if (!nbs.length) { this.announce(`${this._contextText(id)}; ${this.s.noFurther}`, this._pair(id)); break; }
         this.anchorStack.push(this.anchorId);
         this.anchorId = id;
         this.focusNode(nbs[0].id);
@@ -379,11 +384,33 @@ export class A11yMirror {
   /** Take back what was announced. */
   silence() { clearTimeout(this._liveTimer); this.live.textContent = ''; }
 
-  announce(text) {
+  /** Say a text; the names in it that belong to `nodes` are said in their own language. */
+  announce(text, nodes = []) {
     if (!text) return;
     clearTimeout(this._liveTimer);
     this.live.textContent = '';
-    this._liveTimer = setTimeout(() => { this.live.textContent = text; }, 30);
+    this._liveTimer = setTimeout(() => this._write(this.live, text, nodes), 30);
+  }
+
+  /** A text in an element, each name in it marked with its language; `then` goes on with a sentence that may name them the other way round. */
+  _write(el, text, nodes, then = '', others = nodes) {
+    const parts = [...namesIn(text, nodes), ...namesIn(then, others)];
+    el.textContent = '';
+    if (!parts.some(p => p.lang)) { el.textContent = `${text ?? ''}${then}`; return; }
+    const all = document.createElement('span');       // put in at once, so that it is announced in one go
+    for (const p of parts) {
+      const span = document.createElement('span');
+      if (p.lang) span.lang = p.lang;
+      span.textContent = p.t ?? p;
+      all.appendChild(span);
+    }
+    el.appendChild(all);
+  }
+
+  /** Whom a text about the node with this id may name: it, the one the reader comes from, the one that is the reason for it, and whose branch it opens. */
+  _pair(id, from = null) {
+    const { nodes } = this.host.getScene(), of = (x) => nodes.find(n => n.id === x), node = of(id);
+    return [...new Set([node, of(from ?? this.anchorId), this.host.reasonOf?.(id)?.anchor, node?.of == null ? null : of(node.of)])];
   }
 
   destroy() {

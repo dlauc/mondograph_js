@@ -10,7 +10,10 @@
 
 import { langColor } from './theme.js';
 import { cardFace } from './renderers/card.js';
+import { truncateToWidth } from './labels.js';
+import { resolveStrings, languagesOf, langTag, firstLang } from './strings.js';
 
+const EN = resolveStrings('en');
 const INK = '#22202b', MUTED = 'rgba(34,32,43,0.66)';
 const PILL_MAX = 168;       // a name longer than this is cut with "…"
 const CENTRE_MAX = 300;     // the one in the middle gets more room, then smaller letters, and is cut last
@@ -39,7 +42,7 @@ function ringColor(node, env) {
     if (c) return c;
   }
   if (node.type === 'given' && node.gender && theme.genderColors?.[node.gender]) return theme.genderColors[node.gender];
-  return langColor(theme, node.lang);
+  return langColor(theme, firstLang(node));
 }
 
 /** CSS font of a line of a name at `size` px. */
@@ -86,9 +89,16 @@ function discLook(node, env) {
   let size = widen && !isCenter ? Math.max(12, Math.round(13 * (0.85 + 0.3 * (node.popularity ?? 0.5)) * 2) / 2) : labelFontSize(node, isCenter);
   let main = line(String(node.label ?? ''), size, quiet ? 500 : 700, ink, quiet);
   if (widen && isCenter) while (size > 11 && main.w > CENTRE_MAX - 32) main = line(main.t, size -= 0.5, main.weight, ink, quiet);
-  const extra = [];
-  if (node.lang) extra.push(line(String(node.lang).toUpperCase(), isCenter ? 10.5 : 10, 600, muted));
-  if (node.ipa) extra.push(line(`/${node.ipa}/`, isCenter ? 11 : 10, 400, muted, true));
+  const extra = [], most = (isCenter ? CENTRE_MAX : PILL_MAX) - 28, wide = (px) => (t) => env.measure(t, lineFont({ weight: 500 }, px, theme));
+  const add = (t, px) => { if (t) extra.push(line(widen ? truncateToWidth(t, most, wide(px)) : t, px, 500, muted)); };
+  add(node.reading && String(node.reading), isCenter ? 12 : 11);
+  // In the middle all languages that fit, elsewhere the first one, and how many more: "Serbian +2". A disc that cannot grow has room for a code only.
+  const langs = languagesOf(node, env.strings ?? EN), lpx = isCenter ? 11.5 : 10.5, some = (n) => langs.slice(0, n).join(', ') + (n < langs.length ? ` +${langs.length - n}` : '');
+  let n = isCenter ? langs.length : 1;
+  while (n > 1 && wide(lpx)(some(n)) > most) n--;
+  add(widen || !langTag(firstLang(node)) ? some(n) : firstLang(node).toUpperCase(), lpx);
+  const ipx = isCenter ? 11 : 10, leaning = (t) => env.measure(t, lineFont({ italic: true, weight: 400 }, ipx, theme));
+  if (node.ipa) extra.push(line(`/${widen ? truncateToWidth(String(node.ipa), most - leaning('//'), leaning) : node.ipa}/`, ipx, 400, muted, true));
 
   const look = {
     kind: 'disc', r, hw: r, hh: r, rr: r, hero,
@@ -107,25 +117,30 @@ function discLook(node, env) {
     return look;
   }
 
-  // The most text that fits: name, language and pronunciation; then fewer lines.
+  // The most text that fits: name, reading, language and pronunciation; then fewer lines, on a disc that cannot grow the code before the reading.
   const shaped = type === 'surname' || quiet || type === 'referent';
-  const options = [[main, ...extra], ...(extra.length > 1 ? [[main, extra[0]]] : []), [main]];
+  const options = [...extra.map((_, i) => [main, ...extra.slice(0, extra.length - i)]), ...(!widen && node.reading && extra[1] ? [[main, extra[1]]] : []), [main]];
   if (!shaped) {
     for (const o of options) {
       const lines = stack(o);
       if (fitsDisc(lines, r, 3)) { look.lines = lines; if (o.length === options[0].length || !widen) return look; break; }
     }
   }
-  if (!widen && !shaped) { look.lines ??= stack(extra.length && r >= 20 ? [main, extra[0]] : [main]); return look; }
+  if (!widen && !shaped) {
+    const sub = r >= 20 && extra.find((l) => l.w <= 2 * r - 8);
+    look.lines ??= stack(sub ? [main, sub] : [main]);
+    return look;
+  }
 
-  // A pill as wide as its text, no taller than the disc would have been.
-  const room = Math.max(17, Math.min(r, isCenter ? 34 : 24));
-  const lines = stack(options.find(o => o.reduce((s, l) => s + l.lh, 0) <= 2 * room - 3) ?? [main]);
+  // A pill as wide as its text, no taller than the disc would have been. The one in the middle says everything.
+  const half = extra.length > 1 && node.reading && !isCenter ? 25 : Math.max(17, Math.min(r, isCenter ? 34 : 24));      // three lines need the most
+  const lines = stack(isCenter ? options[0] : options.find(o => o.reduce((s, l) => s + l.lh, 0) <= 2 * half - 3) ?? [main]);
   const tall = lines.reduce((s, l) => s + l.lh, 0);
-  look.hh = Math.max(shaped ? 14 : room, tall / 2 + 4);
-  const text = Math.min((isCenter ? CENTRE_MAX : PILL_MAX) - 24, Math.max(...lines.map(l => l.w)));
-  look.hw = Math.max(look.hh, text / 2 + (isCenter ? 16 : 12));
-  look.rr = type === 'surname' ? Math.min(9, look.hh) : look.hh;   // surnames keep a squarer shape
+  look.hh = Math.max(shaped ? 14 : half, tall / 2 + 4);
+  const text = Math.min((isCenter ? CENTRE_MAX : PILL_MAX) - 24, Math.max(...lines.map(l => l.w))), rr = look.rr = type === 'surname' ? Math.min(9, look.hh) : look.hh;   // surnames keep a squarer shape
+  // At its round ends the pill is narrower: a line near the top or the bottom needs more of it.
+  const need = lines.map((l) => l.w / 2 + 5 + rr - Math.sqrt(Math.max(0, rr * rr - Math.max(0, Math.abs(l.mid) + l.size * 0.4 - look.hh + rr) ** 2)));
+  look.hw = Math.max(look.hh, text / 2 + (isCenter ? 16 : 12), Math.min((isCenter ? CENTRE_MAX : PILL_MAX) / 2, Math.max(...need)));
   look.fitW = 2 * look.hw - 18;
   look.lines = lines;
   return look;

@@ -27,3 +27,16 @@ export function wrapText(text, maxW, maxLines, measure) {
   lines.push(line);
   return lines.map(l => truncateToWidth(l, maxW, measure)).filter(Boolean);
 }
+
+/** A heading in at most two lines, cut between words where the longer line is shortest. Up to `short` px it stays in one. */
+export function inTwo(text, measure, short = 84) {
+  const words = text.split(/\s+/);
+  let best = [text], w = measure(text);
+  if (w > short) {
+    for (let i = 1; i < words.length; i++) {
+      const two = [words.slice(0, i).join(' '), words.slice(i).join(' ')], longer = Math.max(...two.map(measure));
+      if (longer < w) { w = longer; best = two; }
+    }
+  }
+  return best;
+}

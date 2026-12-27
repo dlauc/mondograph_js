@@ -2,10 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { installFakeDom, makeContainer } from './helpers/fakedom.js';
-import { fitTo, clampPan, mixView } from '../src/view.js';
+import { fitTo, nudge, clampPan, mixView } from '../src/view.js';
 import { declutter, seat, spreadRows, placeCaptions } from '../src/layouts/declutter.js';
-import { gapBetween, reach, insideOutline } from '../src/shapes.js';
-import { wrapText } from '../src/textfit.js';
+import { gapBetween, reach, insideOutline, crosses } from '../src/shapes.js';
+import { wrapText, inTwo } from '../src/textfit.js';
 
 installFakeDom();
 const { MondoGraph } = await import('../src/index.js');
@@ -27,6 +27,41 @@ test('fitTo keeps text readable: what does not fit starts at the anchor, without
   assert.ok(!v.whole);
   near(300 * v.scale + v.panX, 790);                                   // the right end of the content is at the right edge
   assert.equal(fitTo(box, { ...o, part: 0.95 }).scale, 0.95);
+});
+
+test('nudge moves a view aside as little as it takes, and only within the room that is left', () => {
+  const box = { x0: 0, y0: 0, x1: 100, y1: 100 }, o = { W: 200, H: 400, pad }, v = { scale: 1, panX: 50, panY: 150 };
+  assert.equal(nudge(v, box, o, () => true), v);
+  assert.deepEqual(nudge(v, box, o, (x) => x.panY <= 100), { scale: 1, panX: 50, panY: 97.5 });       // up, 3 of 8 steps of the 140 there are
+  assert.deepEqual(nudge(v, box, o, (x) => x.panX >= 85), { scale: 1, panX: 85, panY: 150 });
+  assert.equal(nudge(v, box, o, (x) => x.panY < 9), undefined);
+});
+
+test('names get out of the way of the view buttons, and the headings stay, too: the picture moves aside, and shrinks no further than it must', () => {
+  let aside = 0;
+  const names = (n) => ({ nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, label: `Radoslava ${i}` })), edges: Array.from({ length: n - 1 }, (_, i) => ({ from: 'n0', to: `n${i + 1}`, family: `F${2 + (i % 4)}` })) });
+  for (const [W, H, ...counts] of [[390, 465, 6, 9, 12, 14], [360, 441, 6, 12, 15, 16], [390, 418, 7, 14], [844, 390, 12], [1000, 640, 14]]) for (const n of counts) {
+    const el = makeContainer(), create = document.createElement;
+    Object.assign(el, { offsetWidth: W, offsetHeight: H });
+    document.createElement = (t) => Object.assign(create(t), t === 'canvas' ? { offsetWidth: W, offsetHeight: H } : {});
+    const g = new MondoGraph({ container: el, theme: 'names', layout: 'sectors', layoutOptions: { sectorLabels: (f) => `Heading ${f}` }, data: names(n), centerId: 'n0' }), r = g.renderer, v = r.viewTarget, c = g._controls.box(W, H);
+    document.createElement = create;
+    const covered = [...g._shapes()].map(([id, s]) => ({ ...s, ...g._targets.get(id) })).concat(r.captions)
+      .filter((s) => (s.x + s.hw) * v.scale + v.panX > c.x0 && (s.x - s.hw) * v.scale + v.panX < c.x1 && (s.y + (s.dy ?? 0) + s.hh) * v.scale + v.panY > c.y0 && (s.y + (s.dy ?? 0) - s.hh) * v.scale + v.panY < c.y1);
+    assert.deepEqual(covered.map((s) => s.t ?? s.x), [], `${n} names, ${W}x${H}`);
+    // The largest size at which there is a free place at all, found by trying.
+    const b = g._bounds(), p = W < 560 || H < 460 ? 10 : 18, o = { W, H, pad: { l: p, t: p, r: p, b: p } }, sized = (max) => fitTo(b, { ...o, min: 0, max, anchor });
+    const free = (q) => ![...g._shapes()].map(([id, s]) => ({ ...s, ...g._targets.get(id) })).concat(r.captions).some((s) => (s.x + s.hw) * q.scale + q.panX > c.x0 && (s.x - s.hw) * q.scale + q.panX < c.x1 && (s.y + (s.dy ?? 0) + s.hh) * q.scale + q.panY > c.y0 && (s.y + (s.dy ?? 0) - s.hh) * q.scale + q.panY < c.y1);
+    let best = sized(1.4).scale; while (!nudge(sized(best), b, o, free)) best *= 0.995;
+    assert.ok(v.scale > best * 0.97, `${n} names, ${W}x${H}: ${v.scale} instead of ${best}`);
+    if (!free(sized(v.scale)) && v.scale > sized(1.4).scale * 0.999) aside++;
+    assert.equal(r.captions.length, 4, `${n} names, ${W}x${H}`);
+    const at = JSON.stringify([v, r.captions]);
+    g.resetView();
+    assert.equal(JSON.stringify([r.viewTarget, r.captions]), at, 'the same again');
+    g.destroy();
+  }
+  assert.ok(aside, 'one that only had to move');
 });
 
 test('the content cannot be pushed out of sight', () => {
@@ -104,6 +139,44 @@ test('captions stand clear of nodes and of each other', () => {
     for (const [id, p] of t) assert.ok(gapBetween({ ...c, rr: 0 }, { ...p, ...s.get(id) }) > -1, `${c.t} on ${id}`);
     for (const d of caps.slice(i + 1)) assert.ok(gapBetween({ ...c, rr: 0 }, { ...d, rr: 0 }) > -1);
   });
+});
+
+test('a heading goes where the drawing, as shown in the window, gets least smaller; those under the buttons go elsewhere', () => {
+  const t = new Map([['c', { x: 0, y: 0 }], ['a', { x: -100, y: 0 }]]), s = new Map([['c', { hw: 40, hh: 34, rr: 34, dy: 0 }], ['a', { hw: 40, hh: 20, rr: 20, dy: 0 }]]);
+  const o = { cx: 0, cy: 0, sx: 1, sy: 1, familyOf: (id) => (id === 'a' ? 'F' : null), text: () => ({ t: 'Some words', w: 90 }) }, place = (more) => placeCaptions([{ family: 'F' }], t, s, { ...o, ...more });
+  assert.ok(Math.abs(place({ W: 300, H: 700 })[0].y) > 20, 'above or below, in a narrow window');
+  const [wide] = place({ W: 1200, H: 300 });
+  assert.ok(wide.x < -140 && wide.y === 0, 'beside, in a low one');
+  const window = { x: -60, y: 0, hw: 100, hh: 100 }, buttons = { x: -100, y: -60, hw: 60, hh: 40, rr: 0 };
+  assert.ok(place({ W: 300, H: 700, window, buttons })[0].y > 20);
+  assert.deepEqual(place({ window: { ...window, hh: 21 }, buttons }), [], 'no room at all');
+});
+
+test('a heading keeps off the lines of the name it stands beside, if there is another place', () => {
+  const t = new Map([['c', { x: 0, y: 0 }], ['a', { x: 0, y: -120 }], ['b', { x: 0, y: -260 }], ['l', { x: -200, y: 0 }], ['r', { x: 200, y: 0 }]]), s = new Map([...t.keys()].map((id) => [id, { hw: 30, hh: 18, rr: 18 }]));
+  const place = (edges) => placeCaptions([{ family: 'F' }], t, s, { cx: 0, cy: 0, sx: 1, sy: 1, W: 600, H: 700, familyOf: (id) => (id === 'a' ? 'F' : null), text: () => ({ t: 'Some words', w: 70 }), edges })[0];
+  assert.ok(place().x === 0 && place().y < -130, 'above its name, away from the middle');
+  const on = place([{ from: 'a', to: 'b' }]);
+  assert.ok(!crosses({ ...on, rr: 0 }, 0, -120, 0, -260) && !crosses({ ...on, rr: 0 }, 0, -120, 0, 0), JSON.stringify(on));
+  assert.deepEqual(place([{ from: 'b', to: 'c' }, { from: 'a', to: 'gone' }]), place(), 'the lines of others do not count');
+});
+
+test('sector headings: one line where there is room, at most two on a phone, never cut', () => {
+  const m = (t) => t.length * 6;
+  assert.deepEqual(['Lineage', 'Same origin', 'In other languages', 'Short and pet forms'].map((t) => inTwo(t, m)), [['Lineage'], ['Same origin'], ['In other', 'languages'], ['Short and', 'pet forms']]);
+  assert.deepEqual(inTwo('Donaudampfschifffahrt', m), ['Donaudampfschifffahrt']);
+  const data = { nodes: ['c', 'a', 'b', 'd', 'e'].map((id) => ({ id, label: `Name ${id}` })), edges: ['a', 'b'].map((id) => ({ from: 'c', to: id, family: 'F2' })).concat(['d', 'e'].map((id) => ({ from: 'c', to: id, family: 'F5' }))) };
+  for (const [W, H, most] of [[390, 465, 2], [360, 440, 2], [900, 700, 1]]) {
+    const el = makeContainer(), create = document.createElement;
+    Object.assign(el, { offsetWidth: W, offsetHeight: H });
+    document.createElement = (t) => Object.assign(create(t), t === 'canvas' ? { offsetWidth: W, offsetHeight: H } : {});
+    const g = new MondoGraph({ container: el, theme: 'names', layout: 'sectors', layoutOptions: { sectorLabels: { F2: 'In other languages', F5: 'Short and pet forms' } }, data, centerId: 'c' }), { captions } = g.renderer;
+    document.createElement = create;
+    assert.deepEqual(captions.map((c) => c.lines.join(' ')).sort(), ['In other languages', 'Short and pet forms'], `${W}`);
+    assert.equal(Math.max(...captions.map((c) => c.lines.length)), most, `${W}`);
+    for (const line of captions.flatMap((c) => c.lines)) assert.ok(g.toSVG().includes(`>${line}</text>`), line);
+    g.destroy();
+  }
 });
 
 test('text wraps at spaces and hyphens, and is cut only when no line is left', () => {

@@ -273,7 +273,7 @@ export function cardFace(node, card, env) {
   }
 
   // What is known of the node but has no room on its card.
-  if ([lifeSpan(node), node.sub, node.note].some(x => x && !drawn.has(String(x)))) cut = true;
+  if ([node.reading, lifeSpan(node), node.sub, node.note].some(x => x && !drawn.has(String(x)))) cut = true;
 
   // From far away only the name matters, in letters that can still be read.
   let fs = Math.min(22, Math.round(h * 0.31)), large;

@@ -2,7 +2,7 @@
 // lineage in layers, and the way from any name to the one in the middle.
 import { MondoGraph } from '../../dist/mondograph.esm.js';
 import { adapt, ways } from '../family/adapt.js';
-import { STARTS, RELATIONS, around, picture, shown, labels, arrangement, quieten } from './picture.js';
+import { STARTS, RELATIONS, around, picture, shown, labels, arrangement } from './picture.js';
 import { $, esc, asked, scheme, schemeSwitch, detailsPanel, tabs, table } from '../shared/demo.js';
 
 const DATA = adapt(await (await fetch('../ui_sample_network.json')).json());
@@ -12,23 +12,20 @@ const touch = matchMedia('(pointer: coarse)').matches;
 
 const nameOf = (id) => DATA.nodes.find((n) => n.id === id);
 /** A name in its own letters, with its reading, and the language it is to be read in. */
-const name = (n) => `<bdi${n.tag ? ` lang="${n.tag}"` : ''}>${esc(n.label)}</bdi>${n.latin ? ` (<bdi lang="${n.tag}-Latn">${esc(n.latin)}</bdi>)` : ''}`;
+const name = (n) => `<bdi${n.tag ? ` lang="${n.tag}"` : ''}>${esc(n.label)}</bdi>${n.reading ? ` (<bdi lang="${n.tag}-Latn">${esc(n.reading)}</bdi>)` : ''}`;
 /** The same as plain text for the pickers, the reading first: in a narrow one the end is cut off. */
-const listed = (n) => (n.latin ? `${n.latin} (${n.label})` : n.label);
+const listed = (n) => (n.reading ? `${n.reading} (${n.label})` : n.label);
 /** What a link says, with the names standing out. */
 const sentence = (e) => `${e.say.map((p) => (typeof p === 'string' ? esc(p) : `<b>${name(p)}</b>`)).join('')}.`;
 
 let view = asked('view', ['family', 'lineage', 'list'], 'family'), centre = asked('name', DATA.nodes.map((n) => n.id), 'radovan-hr'), graph = null;
 const on = new Set(RELATIONS);
 const details = detailsPanel($('#panel'), { graph: () => graph, onClose: () => { graph.selectNode(null); graph.selectEdge(null); away(); } });
-/** Nobody is chosen: the details are those of the middle name again. The picture had made room for them: it goes back, unless the visitor has moved it. */
-const away = () => { showName({ id: graph.centerId }); if (!graph._moved) graph.fitView(); };
+/** Nobody is chosen: the details are those of the middle name again, and the picture, which had made room for others, goes back. */
+const away = () => { showName({ id: graph.centerId }); graph.reveal(null); };
 
 const near = (id) => around(DATA, id, view === 'lineage'), left = () => shown(DATA, centre, view === 'lineage', on);
 const label = (f) => labels(DATA, graph?.centerId ?? centre)[f];
-
-/** An idea belongs to "Same meaning", so it wears that colour. */
-const theme = (mode) => ({ base: 'names', nodeTypes: { concept: { stroke: mode === 'dark' ? '#9a80ee' : '#7446d6' } } });
 
 /** The ring for the window as it is now; `shape` tells one from another. */
 let shape = '';
@@ -44,7 +41,7 @@ function build() {
   describePage();                                     // the head as high as it will be: the ring goes by what is left
   const lineage = view === 'lineage', ring = arrange();
   graph = window.graph = new MondoGraph({
-    container: '#graph', theme: theme(scheme()), colorScheme: scheme(),
+    container: '#graph', theme: 'names', colorScheme: scheme(),
     getNeighbors: async (id) => picture(DATA, id, lineage),
     layout: lineage ? 'layered' : 'sectors',
     layoutOptions: lineage ? { direction: 'TB', layerGap: 96, nodeGap: 120 } : ring,
@@ -75,7 +72,7 @@ function describePage() {
   $('#who').innerHTML = name(c);
   $('#means').innerHTML = c.meaning ? `<span class="more">Meaning:</span><span class="short">Means</span> “${esc(c.meaning)}”. ` : '';
   if (!offered.includes(centre)) offered.push(centre);
-  $('#name').innerHTML = offered.map(nameOf).map((n) => `<option value="${n.id}" lang="${(!n.latin && n.tag) || 'en'}"${n.id === centre ? ' selected' : ''}>${esc(listed(n))}</option>`).join('');
+  $('#name').innerHTML = offered.map(nameOf).map((n) => `<option value="${n.id}" lang="${(!n.reading && n.tag) || 'en'}"${n.id === centre ? ' selected' : ''}>${esc(listed(n))}</option>`).join('');
   $('#other').innerHTML = `<option value="">Compare with</option>${others.map((n) => `<option value="${n.id}">${esc([listed(n), ...n.langs].join(', '))}</option>`).join('')}`;
   $('#other').disabled = !others.length;
   $('#other').value = others.find((n) => n.id === graph?.selectedNode?.id)?.id ?? '';
@@ -96,14 +93,14 @@ const direct = (e) => +(e.from === centre || e.to === centre);
 /** What a card has no room for: the reading, all its languages, the meaning; and who is behind a "+2". Nothing to add, no box. */
 function more(n) {
   if (n.type === 'stub') return n.members.map((id) => name(nameOf(id))).join('<br>');
-  const { latin, langs, meaning } = nameOf(n.id);
-  return [esc(latin), langs.length > 1 && esc(langs.join(', ')), meaning && `“${esc(meaning)}”`].filter(Boolean).join('<br>');
+  const { reading, langs, meaning } = nameOf(n.id);
+  return [esc(reading), langs.length > 1 && esc(langs.join(', ')), meaning && `“${esc(meaning)}”`].filter(Boolean).join('<br>');
 }
 
 /** Details of a name; for any but the middle one, how it is related to it. */
 function showName({ id }) {
   const n = nameOf(id), c = nameOf(graph.centerId), middle = id === c.id, way = middle ? null : graph.wayToCenter(id);
-  const spellings = n.chips.filter((x) => x.label !== n.latin).map((x) => name(x)).join(', '), said = n.said.map(([lang, ipa]) => `<span class="ipa">/${esc(ipa)}/</span>${n.langs.length > 1 ? ` in ${esc(lang)}` : ''}`).join(', ');
+  const spellings = n.chips.filter((x) => x.label !== n.reading).map((x) => name(x)).join(', '), said = n.said.map(([lang, ipa]) => `<span class="ipa">/${esc(ipa)}/</span>${n.langs.length > 1 ? ` in ${esc(lang)}` : ''}`).join(', ');
   details.show(`<h2>${name(n)}</h2>
     <p class="meta">${[esc(n.langs.join(', ')), GENDER[n.gender]].filter(Boolean).join(' · ')}</p>
     ${n.meaning ? `<p>Meaning: “${esc(n.meaning)}”</p>` : ''}
@@ -119,7 +116,6 @@ function showName({ id }) {
 }
 
 function filter() {
-  if (view !== 'lineage') quieten(graph);
   graph.setFilter(view === 'lineage' || on.size === RELATIONS.length ? null : left());
 }
 
@@ -129,19 +125,14 @@ function unfold(id) {
   if (folded) { graph.expandStub(folded.id, 99); filter(); }
 }
 
-let turned = 0;
-const later = () => { clearTimeout(turned); turned = setTimeout(filter, 200); };
 new ResizeObserver(([{ contentRect: { width } }]) => {
   const was = shape, ring = width && arrange(), chosen = graph.selectedNode?.id;
   if (ring && shape !== was && view !== 'lineage') {      // a phone was turned
     graph.setLayout('sectors', ring);
+    filter();
     if (chosen) { unfold(chosen); graph.selectNode(chosen); }
   }
-  later();
 }).observe($('#graph'));
-// The web font may come after the first picture: the cards are of another size then, and other lines run behind them.
-document.fonts?.ready.then(later);
-for (const news of ['loading', 'loadingdone']) document.fonts?.addEventListener(news, () => document.fonts.ready.then(later));
 
 /** Buttons for the relations that are in the picture. They are its colour key, too. */
 function paintRelations() {
@@ -186,7 +177,7 @@ tabs($('#view'), view, (v) => {
   $('#relations').hidden = v === 'lineage';
   if (v !== was && (v !== 'list' || was === 'lineage')) { details.hide(); build(); }      // the list goes with the family
 });
-schemeSwitch($('#scheme'), (mode) => { graph.setColorScheme(mode); graph.setTheme(theme(mode)); paintColours(); });
+schemeSwitch($('#scheme'), (mode) => { graph.setColorScheme(mode); paintColours(); });
 
 if (view === 'list') $('#list').hidden = false;
 $('#relations').hidden = view === 'lineage';

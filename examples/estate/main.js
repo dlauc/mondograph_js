@@ -57,7 +57,7 @@ function build() {
     nodeClick: 'select', controls: { back: true },
     ariaLabel: t().details, drawerId: 'panel',
     onFullscreenChange: (on) => details.fullscreen(on),
-    onSelect: (n) => (n ? showDetails(n.id) : details.hide()),
+    onSelect: (n) => (n ? showDetails(n.id) : away()),
     onCenterChange: (id) => { centre = id; describePage(); },
   });
   centre = graph.centerId;                              // a possible heir cannot be in the middle uninvited
@@ -117,6 +117,8 @@ function paintLegend() {
     <label><input type="checkbox" id="heirs"${showHeirs ? ' checked' : ''}><i class="dashed"></i>${t().heirs}</label>`;
 }
 
+/** Nothing is chosen: the picture, which had made room for the details, goes back. */
+function away() { details.hide(); graph.reveal(null); }
 function centreOn(id) { graph.selectNode(null); details.hide(); graph.setCenter(id); }
 /** Go to someone or something: where it is shown, or with it in the middle. */
 function go(id) {
@@ -124,7 +126,7 @@ function go(id) {
 }
 
 function start() {
-  details = detailsPanel($('#panel'), { graph: () => graph, closeLabel: t().close, onClose: () => graph.selectNode(null) });
+  details = detailsPanel($('#panel'), { graph: () => graph, closeLabel: t().close, onClose: () => { graph.selectNode(null); away(); } });
   build();
   describePage();
   paintLegend();

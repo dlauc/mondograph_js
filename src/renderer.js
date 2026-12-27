@@ -1,11 +1,11 @@
 import { tickSprings, settleSprings } from './spring.js';
-import { drawEdges, computeEdgeGeometry, pairEdges, resolveEdgeStyle } from './edges.js';
+import { drawEdges, drawEdgeLabel, computeEdgeGeometry, pairEdges, resolveEdgeStyle } from './edges.js';
 import { nodeLook } from './looks.js';
 import { drawLooks } from './renderers/text.js';
 import { drawFlagNode, drawBadges, hasBadges } from './renderers/flag.js';
 import { drawImageNode } from './renderers/image.js';
 import { paintOps } from './ops.js';
-import { outlinePath } from './shapes.js';
+import { outlinePath, crosses } from './shapes.js';
 import { routeGeometry, tracePath, pathD } from './routes.js';
 import { layoutChips, drawChip, drawChipBatch, CHIP_FONT_PX } from './chips.js';
 import { groupAreas, inside, extent, convexHull, roundCorners, traceCurve, curveD, hullLabelSpot } from './hulls.js';
@@ -33,6 +33,9 @@ const FRAME = 1000 / 60;
 const LAYER_SIDE = 8192, LAYER_AREA = 4096 * 4096;    // the largest canvas that is safe everywhere (iPhones and iPads: 16.8 million pixels)
 const clock = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 const BESIDE = 20;      // room beside a node for its shadow, rings and flags
+export const CAPTION_PX = 11.5;
+/** The lines of a heading, each with the height of its middle. */
+const captionLines = (c) => (c.lines ?? [c.t]).map((t, i, all) => ({ t, y: c.y + (i - (all.length - 1) / 2) * 13 }));
 /** How far a node's picture reaches to either side of its centre, with a name below or beside it. */
 const sideOf = (look, lp) => BESIDE + Math.max(look.hw, look.foot ? look.foot.w / 2 : 0, lp?.box && !lp.inside ? Math.abs(lp.dx) + (lp.box.x1 - lp.box.x0) / 2 : 0);
 /** Whether a node belongs to a group: if the page lists it, a "+3" if all three do, a card shown again if its first one does. A button is nobody (null). */
@@ -95,6 +98,7 @@ export class Renderer {
     this.showRings      = true;
     this.widen          = true;
     this.percent        = undefined;
+    this.strings        = undefined;
     this.reducedMotion  = false;
     this.onFrame        = null;   // ({drawMs, nodes, edges}) => void
 
@@ -361,7 +365,7 @@ export class Renderer {
     const card = this.cards?.get(n.id), isCenter = n.id === this.centerId, widen = this.widen, family = this.families?.get(n.id);
     if (!had || had.n !== n || had.card !== card || had.isCenter !== isCenter || had.widen !== widen || had.family !== family) {
       const look = nodeLook(n, {
-        theme: this.theme, measure: this._measure, isCenter, widen, family, card, percent: this.percent,
+        theme: this.theme, measure: this._measure, isCenter, widen, family, card, percent: this.percent, strings: this.strings,
       });
       this._looks.set(n.id, had = { n, card, isCenter, widen, family, look });
     }
@@ -477,13 +481,16 @@ export class Renderer {
       add(o.x - side, o.y - o.hh - 26, o.x + side, o.y + o.hh + 26);
     }
     for (const c of this.chipBoxes) add(c.x - 4, c.y - 4, c.x + c.w + 4, c.y + c.h + 4);
-    for (const c of this.captions) add(c.x - c.hw - 4, c.y - 12, c.x + c.hw + 4, c.y + 12);
+    for (const c of this.captions) add(c.x - c.hw - 4, c.y - c.hh - 4, c.x + c.hw + 4, c.y + c.hh + 4);
     for (const p of this.labelPlacement.values()) if (p.box && !p.inside) add(p.box.x0, p.box.y0, p.box.x1, p.box.y1);
     for (const [id, g] of [...this.edgeGeom, ...this.linkGeom]) {         // a line may lead round outside the cards
       if (this.quiet?.has(id) && !this.inHand(g.edge)) continue;
       for (const [x, y] of g.pts ?? [[g.x1, g.y1], [g.x2, g.y2]]) add(x - 8, y - 8, x + 8, y + 8);
     }
-    if (this.groups?.length) add(b.x0 - 30, b.y0 - 34, b.x1 + 30, b.y1 + 30);
+    if (this.groups?.length) {
+      add(b.x0 - 30, b.y0 - 34, b.x1 + 30, b.y1 + 30);
+      for (const { at } of this.hullShapes()) if (at) add(at.x - at.hw - 4, at.y - 11, at.x + at.hw + 4, at.y + 11);
+    }
     if (this.guide) add(this.W / 2 - this.guide.rx * 0.5 - 2, this.H / 2 - this.guide.ry * 0.5 - 2, this.W / 2 + this.guide.rx * 0.5 + 2, this.H / 2 + this.guide.ry * 0.5 + 2);
     const cp = this.theme.centerAura ? this.springNodes.get(this.centerId) : null;
     if (cp && !this.cards) add(cp.x - 110, cp.y - 110, cp.x + 110, cp.y + 110);
@@ -503,6 +510,7 @@ export class Renderer {
     ctx.fillRect(0, 0, W, H);
 
     const cached = opts.overlays && this._cacheable(), layer = cached ? this._ensureLayer(W, H) : null;
+    const lod = !layer && this.perf.motionLOD && this._movingNow && this.nodes.length > this.perf.lodMinNodes;
     if (layer) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -517,7 +525,7 @@ export class Renderer {
       ctx.save();
       ctx.translate(this._panX, this._panY);
       ctx.scale(this._scale, this._scale);
-      this._drawBase(ctx, this.viewRect(), this.perf.motionLOD && this._movingNow && this.nodes.length > this.perf.lodMinNodes);
+      this._drawBase(ctx, this.viewRect(), lod);
       ctx.restore();
       if (opts.overlays) {
         this._drawCost = clock() - t0;
@@ -528,7 +536,7 @@ export class Renderer {
     ctx.save();
     ctx.translate(this._panX, this._panY);
     ctx.scale(this._scale, this._scale);
-    this._drawOverlay(ctx);
+    this._drawOverlay(ctx, lod);
     ctx.restore();
     if (opts.overlays && this._loading) this._drawSpinner(ctx, W / 2, H / 2);
   }
@@ -570,16 +578,19 @@ export class Renderer {
   }
 
   /** Hovered / selected / focused edges and chips, the way to the centre, highlight, hover and focus rings. */
-  _drawOverlay(ctx) {
+  _drawOverlay(ctx, lod = false) {
     this._drawTrail(ctx);
-    const ids = [this.hoveredEdgeId, this.selectedEdgeId, this.focusedEdgeId].filter(Boolean);
+    const ids = [this.hoveredEdgeId, this.selectedEdgeId, this.focusedEdgeId].filter(Boolean), words = [];
     if (ids.length) {
       const set = new Set(ids);
       drawEdges(ctx, this.edges.filter(e => set.has(e.id)), this.nodeState, this.theme, {
         geometry: this.edgeGeom, styles: this._styleMap(), edgeAlpha: this.edgeAlpha,
-        hoveredEdgeId: this.hoveredEdgeId, selectedEdgeId: this.selectedEdgeId, focusedEdgeId: this.focusedEdgeId,
+        hoveredEdgeId: this.hoveredEdgeId, selectedEdgeId: this.selectedEdgeId, focusedEdgeId: this.focusedEdgeId, words,
       });
     }
+    if (ids.length || this.trail) this._drawAbove(ctx, new Set([...(this.trail?.edges ?? []), ...ids]), lod);
+    for (const [g, label] of words) drawEdgeLabel(ctx, g, label, this.theme);         // in front of the names: a card would leave a piece of the word
+    if (this.trail) for (const id of this.trail.nodes) if (id !== this.centerId && id !== this.hoveredId && id !== this.selectedId) this._ring(ctx, id, 0.5, this.theme.path ?? this.theme.accent, 0.9, 1.8);
     const hc = this.hoveredChip, fc = this.focusedChip;
     if (hc || fc) {
       for (const b of this.chipBoxes) {
@@ -763,8 +774,12 @@ export class Renderer {
       nodes.push({ n, x: s.targetX, y: s.targetY });
       key += `;${n.id},${Math.round(s.targetX * 4)},${Math.round(s.targetY * 4)}`;
     }
-    const state = { key, groups: this.groups, captions: this.captions, labels: this.labelPlacement };
-    if (Object.keys(state).some(k => state[k] !== this._areas?.[k])) this._areas = { ...state, of: new Map(), todo: [...this.groups] };
+    const state = { key, groups: this.groups, captions: this.captions, labels: this.labelPlacement }, { sight } = this;
+    if (Object.keys(state).some(k => state[k] !== this._areas?.[k])) this._areas = { ...state, sight, of: new Map(), todo: [...this.groups] };
+    else if (this._areas.sight !== sight) {                              // another first view: the areas stay, their labels are placed again
+      if (!this._areas.todo) for (const a of [...this._areas.of.values()].flat()) a.at = null;
+      Object.assign(this._areas, { sight, todo: this._areas.todo ?? [] });
+    }
     const { of, todo } = this._areas;
     if (!todo) return of;
     // What belongs to a node: its outline, a name below or beside it, and other spellings that always show.
@@ -784,30 +799,36 @@ export class Renderer {
     }
     if (steps-- < 1) return null;                                      // the labels in a frame of their own
     // Labels keep off names, headings and each other. Then they had better be in sight of the first view, outside the areas of
-    // other groups, and nearest to one of their own. Each group's largest area takes any free place, others only a good one.
-    const spots = this.groups.flatMap(g => (g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank, box: extent(area.rings[0]) })) : []));
+    // other groups, and nearest to one of their own. Each group's largest area takes a fair place, others only a perfect one.
+    const spots = this.groups.flatMap(g => (g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank, box: extent(area.rings[0]) })) : [])).sort((a, b) => a.rank - b.rank);
     const taken = [...this.captions, ...nodes.flatMap(q => q.boxes)], up = 19 + Math.max(12, ...this.groups.map(g => g.padding ?? 12));     // above the topmost name: padding, gap, label
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const { boxes } of nodes) for (const b of boxes) { x0 = Math.min(x0, b.x - b.hw - 12); y0 = Math.min(y0, b.y - b.hh - up); x1 = Math.max(x1, b.x + b.hw + 12); y1 = Math.max(y1, b.y + b.hh + 12); }
-    const place = ({ g, area }, ...how) => (area.at = hullLabelSpot(convexHull(area.rings[0]), this.measure(String(g.label), `600 11px ${this.theme.font}`), ...how));
-    for (const spot of spots.sort((a, b) => a.rank - b.rank)) {
-      const { g, area, rank } = spot, rate = ({ x, y, hw }) => {
-        let r = (x - hw < x0 || x + hw > x1 || y - 7 < y0 - 12 || y + 7 > y1 ? 8 : 0) + (y - 7 < y0 ? 2 : 0), mine = Infinity, other = Infinity;
-        if (rank && r) return Infinity;
-        const text = { x0: x - hw, y0: y, x1: x + hw, y1: y };
-        if (spots.some(s => s.g !== g && hits(s.box, text) && [-hw, 0, hw].some(dx => inside(s.area.rings[0], x + dx, y)))) r += 4;
-        if (rank && r) return Infinity;
-        for (const { boxes: [o] } of nodes) {
-          const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw + o.rr), Math.max(0, Math.abs(y - o.y) - 7 - o.hh + o.rr)) - o.rr;
-          if (area.own.has(o.id)) mine = Math.min(mine, d); else other = Math.min(other, d);
-        }
-        if (mine > other) r += 1;
-        return rank && r ? Infinity : r;
-      };
-      if (place(spot, taken, rate)) taken.push({ ...area.at, hh: 7 });
+    const over = (q, x, y, hw) => x + hw > q.x0 && x - hw < q.x1 && y + 7 > q.y0 && y - 7 < q.y1, whole = (q, x, y, hw) => x - hw >= q.x0 && x + hw <= q.x1 && y - 7 >= q.y0 && y + 7 <= q.y1;
+    const rate = ({ g, area }, { x, y, hw }, most) => {
+      let r = (x - hw < x0 || x + hw > x1 || y - 7 < y0 - 12 || y + 7 > y1 ? 8 : 0) + (y - 7 < y0 ? 2 : 0), mine = Infinity, other = Infinity;
+      if (sight && (!whole(sight.window, x, y, hw) || (sight.buttons && over(sight.buttons, x, y, hw)))) r += 8;
+      if (this.captions.some(c => Math.abs(c.y - y) < c.hh + 7 && Math.abs(c.x - x) < c.hw + hw + 16)) r += 2;       // beside a heading the two read as one: "Same origin Slavic"
+      if (r > most) return Infinity;
+      const text = { x0: x - hw, y0: y, x1: x + hw, y1: y };
+      if (spots.some(s => s.g !== g && hits(s.box, text) && [-hw, 0, hw].some(dx => inside(s.area.rings[0], x + dx, y)))) r += 4;
+      if (r > most) return Infinity;
+      for (const { boxes: [o] } of nodes) {
+        const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw + o.rr), Math.max(0, Math.abs(y - o.y) - 7 - o.hh + o.rr)) - o.rr;
+        if (area.own.has(o.id)) mine = Math.min(mine, d); else other = Math.min(other, d);
+      }
+      if (mine > other) r += 1;
+      return r > most ? Infinity : r;
+    };
+    const place = (spot, ...how) => hullLabelSpot(convexHull(spot.area.rings[0]), this.measure(String(spot.g.label), `600 11px ${this.theme.font}`), ...how);
+    const put = (spot, at) => { if (at) taken.push({ ...(spot.area.at = at), hh: 7 }); };
+    for (const spot of spots) put(spot, place(spot, taken, (at) => rate(spot, at, spot.rank ? 0 : 3)));
+    // A group still without a label takes the best free place at any of its areas, or else has it over something.
+    for (const g of this.groups) if (g.label && of.get(g.id).length && of.get(g.id).every(a => !a.at)) {
+      const all = spots.filter(s => s.g === g), free = all.map(s => ({ s, at: place(s, taken, (at) => rate(s, at, Infinity)) })).filter(x => x.at);
+      const best = free.sort((a, b) => rate(a.s, a.at, Infinity) - rate(b.s, b.at, Infinity))[0];
+      if (best) put(best.s, best.at); else all[0].area.at = place(all[0]);
     }
-    // Only a group without any free place has its label over something else.
-    for (const spot of spots) if (!spot.rank && of.get(spot.g.id).every(a => !a.at)) place(spot);
     this._areas.todo = null;
     return of;
   }
@@ -874,19 +895,27 @@ export class Renderer {
     for (const id of t.edges) { const g = this.edgeGeom.get(id); if (g) tracePath(ctx, g, g.full); }
     ctx.stroke();
     ctx.restore();
-    // It passes behind the "+N" that sit on the lines.
-    const pills = this.nodes.map(node => ({ node, look: this.lookOf(node), ...this.nodeState.get(node.id) })).filter(it => it.look.kind === 'stub' && it.opacity > 0.01);
-    if (pills.length) drawLooks(ctx, pills, theme, {});
-    for (const id of t.nodes) if (id !== this.centerId && id !== this.hoveredId && id !== this.selectedId) this._ring(ctx, id, 0.5, theme.path ?? theme.accent, 0.9, 1.8);
   }
 
-  _drawNodes(ctx, clip, lod) {
+  /** A line in hand is in front of other lines, but not of the nodes, headings and spellings that it runs behind. Pale ones stay as they are: drawn twice they would be stronger. */
+  _drawAbove(ctx, ids, lod) {
+    const lines = this.edges.filter(e => ids.has(e.id) && this.edgeGeom.has(e.id)).map(e => { const g = this.edgeGeom.get(e.id); return { ends: [e.from, e.to], pts: g.full ?? g.pts ?? [[g.x1, g.y1], [g.x2, g.y2]] }; });
+    const met = ({ x: bx, y: by, hw, hh, rr = 0 }, id) => { const box = { x: bx, y: by, hw: hw + 2, hh: hh + 2, rr: rr + 2 }; return lines.some(({ ends, pts }) => !ends.includes(id) && pts.some(([x, y], i) => i > 0 && crosses(box, ...pts[i - 1], x, y))); };
+    const over = new Set(this.nodes.filter(n => { const o = this.nodeState.get(n.id); return o && o.opacity >= 0.5 && met(o, n.id); }).map(n => n.id));
+    if (over.size) this._drawNodes(ctx, this.viewRect(), lod, over);
+    this._drawCaptions(ctx, (c) => !(this.captionAlpha?.(c.family) < 0.5) && met(c));
+    const chips = lod ? [] : this.chipBoxes.filter(b => b.opacity >= 0.5 && met({ x: b.x + b.w / 2, y: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, rr: b.h / 2 }));
+    if (chips.length) drawChipBatch(ctx, chips, this.theme);
+  }
+
+  /** `only`: a set of ids, or all. */
+  _drawNodes(ctx, clip, lod, only = null) {
     const small = this._scale < this.perf.labelMinScale, far = this._scale < this.perf.cardMinScale;
     const names = [], rest = [];
     let centre = null;
     for (const node of this.nodes) {
       const o = this.nodeState.get(node.id);
-      if (!o || o.opacity < 0.01) continue;
+      if (!o || o.opacity < 0.01 || (only && !only.has(node.id))) continue;
       const look = this.lookOf(node), lp = this.labelPlacement.get(node.id) ?? null, side = sideOf(look, lp);
       if (!hits({ x0: o.x - side, y0: o.y - o.hh - 40, x1: o.x + side, y1: o.y + o.hh + 40 }, clip)) continue;
       const it = { node, look, x: o.x, y: o.y, opacity: o.opacity, lp };
@@ -934,21 +963,22 @@ export class Renderer {
     return s;
   }
 
-  _drawCaptions(ctx) {
-    if (!this.captions.length || this._scale < this.perf.labelMinScale) return;
-    const { theme } = this;
+  _drawCaptions(ctx, which = null) {
+    const captions = which ? this.captions.filter(which) : this.captions, { theme } = this;
+    if (!captions.length || this._scale < this.perf.labelMinScale) return;
     ctx.save();
-    ctx.font = `700 11.5px ${theme.font}`;
+    ctx.font = `700 ${CAPTION_PX}px ${theme.font}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineWidth = 4;
     ctx.lineJoin = 'round';
-    ctx.strokeStyle = theme.labelBackground ?? theme.background;
-    for (const c of this.captions) {
+    ctx.strokeStyle = [theme.background, theme.labelBackground].find(c => c && c !== 'transparent') ?? 'transparent';      // a rim in the colour of the ground
+    for (const c of captions) {
       ctx.globalAlpha = this.captionAlpha ? this.captionAlpha(c.family) : 1;
-      ctx.strokeText(c.t, c.x, c.y);
       ctx.fillStyle = theme.edgeFamilies?.[c.family]?.stroke ?? theme.nodeSubLabel;
-      ctx.fillText(c.t, c.x, c.y);
+      const lines = captionLines(c);
+      for (const l of lines) ctx.strokeText(l.t, c.x, l.y);
+      for (const l of lines) ctx.fillText(l.t, c.x, l.y);
     }
     ctx.restore();
   }
@@ -1054,7 +1084,7 @@ export class Renderer {
       node.ops = look.ops ?? nameOps(n, look, this.labelPlacement.get(n.id), theme);
       scene.nodes.push(node);
     }
-    for (const c of this.captions) scene.captions.push({ x: c.x, y: c.y, t: c.t, fill: theme.edgeFamilies?.[c.family]?.stroke ?? ink });
+    for (const c of this.captions) for (const l of captionLines(c)) scene.captions.push({ x: c.x, y: l.y, t: l.t, fill: theme.edgeFamilies?.[c.family]?.stroke ?? ink, alpha: this.captionAlpha?.(c.family) ?? 1 });
     for (const b of this.chipBoxes) {
       scene.chips.push({ x: b.x, y: b.y, w: b.w, h: b.h, label: b.chip.label, size: CHIP_FONT_PX,
         fill: theme.chipFill ?? '#fff', stroke: theme.chipStroke ?? 'rgba(20,20,30,0.2)', ink: theme.chipInk ?? ink });

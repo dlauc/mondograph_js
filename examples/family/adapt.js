@@ -29,7 +29,7 @@ const tagOf = (code) => OLD[code]?.[1] ?? Intl.getCanonicalLocales(code)[0];
 
 const an = (word) => `${/^[AEIO]/.test(word) ? 'an' : 'a'} ${word}`;
 const tongue = (n) => listed.format(n.langs);
-const bare = (n) => ({ ...n, latin: undefined });                       // in its own letters only
+const bare = (n) => ({ ...n, reading: undefined });                      // in its own letters only
 const writing = (n) => n.raw.attrs?.writing;                            // of a Japanese name: kanji, hiragana, katakana or romaji
 const old = (n) => [`${n.langs[0]}${n.raw.attrs?.kind === 'triliteral-root' ? ' root' : ''} `, n, ...(n.meaning ? [`, “${n.meaning}”`] : [])];
 
@@ -56,18 +56,18 @@ const SENTENCE = {
   'masculine-of': (a, b) => [a, ` is the ${tongue(a)} masculine form of `, b],
   'opposite-gender-of': (a, b) => [a, ` is the ${tongue(a)} counterpart for the other gender of `, b],
   'same-reading-as': (a, b) => (/kana$|gana$/.test(writing(a))
-    ? [bare(a), ` is ${tongue(a)} ${a.latin} in ${writing(a)}, and `, bare(b), ' can be read the same way']
-    : [`In ${tongue(a)}, `, bare(a), ' and ', bare(b), ` can both be read ${a.latin}`]),
+    ? [bare(a), ` is ${tongue(a)} ${a.reading} in ${writing(a)}, and `, bare(b), ' can be read the same way']
+    : [`In ${tongue(a)}, `, bare(a), ' and ', bare(b), ` can both be read ${a.reading}`]),
   'derived-from': (a, b) => [a, ' comes from ', ...old(b)],
   'borrowed-from': (a, b) => [a, ' was borrowed from ', ...old(b)],
   'compound-of': (a, b) => [a, ' is built with ', ...old(b)],
-  'contains-element': (a, b) => [...(writing(a) === 'kanji' ? [`The reading ${a.latin} of `, bare(a)] : [a]), ` is built on ${b.raw.attrs?.kind === 'triliteral-root' ? 'the ' : ''}`, ...old(b)],
+  'contains-element': (a, b) => [...(writing(a) === 'kanji' ? [`The reading ${a.reading} of `, bare(a)] : [a]), ` is built on ${b.raw.attrs?.kind === 'triliteral-root' ? 'the ' : ''}`, ...old(b)],
   'patronymic-of': (a, b) => [a, ` is ${an(tongue(a))} surname made from `, b],
 };
 SENTENCE['phonetic-loan-of'] = SENTENCE['language-form-of'] = SENTENCE['interlingual-equivalent-of'];
 
 /** A name as plain text, with its reading: "寛 (Hiroshi)". */
-export const written = (n) => (n.latin ? `${n.label} (${n.latin})` : n.label);
+export const written = (n) => (n.reading ? `${n.label} (${n.reading})` : n.label);
 const plain = (parts) => `${parts.map((p) => (typeof p === 'string' ? p : written(p))).join('')}.`;
 
 // for the lineage view, with the ancestor above
@@ -92,8 +92,8 @@ export function adapt(raw) {
     const codes = n.attrs?.langs ?? (n.lang ? [n.lang] : []), region = n.attrs?.region;         // a region says more where peoples of many languages share a name
     const langs = region ? [region] : codes.map(language);
     return {
-      id: n.id, label: n.form ?? n.attrs?.label_en ?? n.id, latin: n.latin, meaning: n.attrs?.meaning_en ?? n.attrs?.kanji_gloss_en,
-      lang: langs[0], langs, region, tag: codes.length ? tagOf(codes[0]) : undefined,
+      id: n.id, label: n.form ?? n.attrs?.label_en ?? n.id, reading: n.latin, meaning: n.attrs?.meaning_en ?? n.attrs?.kanji_gloss_en,
+      lang: codes.length ? codes.map(tagOf) : undefined, langLabel: region ?? OLD[codes[0]]?.[0], tag: codes.length ? tagOf(codes[0]) : undefined, langs, region,
       script: n.script, ipa: n.ipa, said: langs.map((l, i) => [l, i ? n.attrs.ipa_by_lang?.[codes[i]] : n.ipa]).filter(([, ipa]) => ipa),
       type: n.type === 'form' ? 'given' : n.type,
       gender: n.attrs?.gender ? n.attrs.gender.toUpperCase() : undefined,
@@ -108,7 +108,7 @@ export function adapt(raw) {
     const say = SENTENCE[e.predicate](a, b, e.attrs ?? {}), sentence = plain(say), id = `${e.src}|${e.predicate}|${e.dst}`;
     if (fam === 'F1') {
       // chip on the object; the subject spelling is a chip, not a node
-      b.chips.push({ id, label: a.label, script: a.script, tag: a.tag, say, sentence });
+      b.chips.push({ id, label: a.label, script: a.script, lang: a.lang, tag: a.tag, say, sentence });
       continue;
     }
     const lineage = ANCESTOR_IS_OBJECT.has(e.predicate);
@@ -147,7 +147,7 @@ export function neighbourhood(data, id, hops = 2, filterEdge = () => true) {
     frontier = next;
   }
   return {
-    nodes: data.nodes.filter(n => keep.has(n.id)),
+    nodes: data.nodes.filter(n => keep.has(n.id)).map(n => ({ ...n, chips: n.chips.filter(c => c.label !== n.reading) })),      // a reading stands on the card already
     edges: edges.filter(e => keep.has(e.from) && keep.has(e.to)),
     groups: data.groups.map(g => ({ ...g, members: g.members.filter(m => keep.has(m)) })).filter(g => g.members.length > 1),
   };

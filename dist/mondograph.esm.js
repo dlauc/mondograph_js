@@ -89,9 +89,9 @@ function build(c, mode) {
       surname: { ...disc2, shape: "capsule" },
       flag: { fill: "image", stroke: c.accent, shape: "circle" },
       image: { fill: c.surface, stroke: c.accent, shape: "circle" },
-      concept: { fill: c.surface, stroke: FAMILIES[mode].F6, shape: "ellipse", dash: [3, 2] },
+      concept: { fill: c.surface, stroke: FAMILIES[mode].F4, shape: "ellipse", dash: [3, 2] },
       referent: { fill: c.surface, stroke: FAMILIES[mode].F8, shape: "diamond", dash: [3, 2] },
-      element: { fill: c.surface, stroke: "langColor", shape: "pill", opacity: 0.8 },
+      element: { fill: c.surface, stroke: "langColor", shape: "pill", opacity: 0.9 },
       attestation: { fill: c.surface, stroke: c.danger, shape: "pin" }
     },
     qualityOpacity: [1, 0.85, 0.65, 0.45]
@@ -627,6 +627,49 @@ function gapBetween(a, b) {
   const d = dx > 0 || dy > 0 ? Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) : Math.max(dx, dy);
   return d - ra - rb;
 }
+function insideOutline(s, px, py, pad = 0) {
+  const rr = s.rr ?? 0;
+  const dx = Math.max(0, Math.abs(px - s.x) - (s.hw - rr));
+  const dy = Math.max(0, Math.abs(py - s.y) - (s.hh - rr));
+  const r = rr + pad;
+  return dx * dx + dy * dy <= r * r;
+}
+function crosses(s, ax, ay, bx, by) {
+  if (ax < s.x - s.hw && bx < s.x - s.hw || ax > s.x + s.hw && bx > s.x + s.hw || ay < s.y - s.hh && by < s.y - s.hh || ay > s.y + s.hh && by > s.y + s.hh) return false;
+  let from = 0, to = 1;
+  const clip = (p, d, lo, hi) => {
+    if (d) {
+      from = Math.max(from, Math.min((lo - p) / d, (hi - p) / d));
+      to = Math.min(to, Math.max((lo - p) / d, (hi - p) / d));
+    }
+  };
+  clip(ax, bx - ax, s.x - s.hw, s.x + s.hw);
+  clip(ay, by - ay, s.y - s.hh, s.y + s.hh);
+  for (let i = 0; i <= 8 && from <= to; i++) {
+    const t = from + (to - from) * i / 8;
+    if (insideOutline(s, ax + t * (bx - ax), ay + t * (by - ay))) return true;
+  }
+  return false;
+}
+function linesThrough(lines, outlines2) {
+  const all = outlines2.filter((o2) => Number.isFinite(o2.x + o2.y)), squares = /* @__PURE__ */ new Map(), out = /* @__PURE__ */ new Set();
+  const extent2 = all.reduce((m, o2) => Math.max(m, Math.abs(o2.x) + o2.hw, Math.abs(o2.y) + o2.hh), 0), side = Math.max(64, extent2 / 100), at = (v) => Math.floor(v / side);
+  for (const o2 of all) for (let i = at(o2.x - o2.hw); i <= at(o2.x + o2.hw); i++) for (let j = at(o2.y - o2.hh); j <= at(o2.y + o2.hh); j++) {
+    const k = i * 1009 + j, had = squares.get(k);
+    if (had) had.push(o2);
+    else squares.set(k, [o2]);
+  }
+  const through = ({ from, to, ax, ay, bx, by }) => {
+    const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), y = (x) => ay + (x - ax) * (by - ay) / (bx - ax);
+    for (let i = at(x0); i <= at(x1); i++) {
+      const p = ax === bx ? ay : y(Math.max(x0, i * side)), q = ax === bx ? by : y(Math.min(x1, (i + 1) * side));
+      for (let j = at(Math.min(p, q)); j <= at(Math.max(p, q)); j++) if (squares.get(i * 1009 + j)?.some((o2) => o2.id !== from && o2.id !== to && crosses(o2, ax, ay, bx, by))) return true;
+    }
+    return false;
+  };
+  for (const l of lines) if (Number.isFinite(l.ax + l.ay + l.bx + l.by) && through(l)) out.add(l.id);
+  return out;
+}
 function roundRectPath(ctx, x, y, w, h, r) {
   r = Math.max(0, Math.min(r, w / 2, h / 2));
   if (ctx.roundRect) {
@@ -655,15 +698,15 @@ function outlinePath(ctx, x, y, s, grow = 0) {
 // src/routes.js
 function unionPoint(u, ns) {
   const p = u.ids.map((id) => ns.get(id));
-  if (p.some((o) => !o)) return null;
-  const bottom = Math.max(...p.map((o) => o.y + o.hh));
+  if (p.some((o2) => !o2)) return null;
+  const bottom = Math.max(...p.map((o2) => o2.y + o2.hh));
   if (u.mode === "solo") return { x: p[0].x, y: bottom, bottom };
   if (u.mode === "side") {
     const [l, r] = p[0].x <= p[1].x ? p : [p[1], p[0]];
     return { x: (l.x + l.hw + r.x - r.hw) / 2, y: (l.y + r.y) / 2, bottom, l, r };
   }
   const at = u.at.map((id) => ns.get(id));
-  if (at.some((o) => !o)) return null;
+  if (at.some((o2) => !o2)) return null;
   return { x: (at[0].x + at[1].x) / 2, y: bottom + 8 + 5 * (u.depth ?? 0), bottom };
 }
 function busY(u, up) {
@@ -1135,7 +1178,8 @@ function drawEdges(ctx, edges, nodeState, theme, state = {}) {
     if (st.strike) drawStrike(ctx, g, accent);
     if (st.uncertain) drawQuestion(ctx, g.mx, g.my, accent, bg, font);
     ctx.restore();
-    if (edge.label) drawEdgeLabel(ctx, g, edge.label, theme);
+    if (edge.label && state.words) state.words.push([g, edge.label]);
+    else if (edge.label) drawEdgeLabel(ctx, g, edge.label, theme);
   }
 }
 function arrowPath(ctx, g) {
@@ -1227,9 +1271,9 @@ var Grid = class {
   }
   hits(b, ignoreOwner) {
     return this._some(b, (k) => {
-      for (const o of this.cells.get(k) ?? []) {
-        if (ignoreOwner != null && o.owner === ignoreOwner) continue;
-        if (b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0) return true;
+      for (const o2 of this.cells.get(k) ?? []) {
+        if (ignoreOwner != null && o2.owner === ignoreOwner) continue;
+        if (b.x0 < o2.x1 && b.x1 > o2.x0 && b.y0 < o2.y1 && b.y1 > o2.y0) return true;
       }
       return false;
     });
@@ -1255,7 +1299,7 @@ function placeLabels(items, opts) {
     const hw = it.hw ?? it.r, hh = it.hh ?? it.r;
     discs.add({ x0: it.x - hw, y0: it.y - hh, x1: it.x + hw, y1: it.y + hh, owner: it.id });
   }
-  for (const o of opts.obstacles ?? []) discs.add(o);
+  for (const o2 of opts.obstacles ?? []) discs.add(o2);
   const order = items.map((it, i) => ({ it, i })).sort((a, b) => (b.it.fixed ? 1 : 0) - (a.it.fixed ? 1 : 0) || (b.it.priority ?? 0) - (a.it.priority ?? 0) || a.i - b.i);
   const minScale = opts.minScale ?? 0.7;
   for (const { it } of order) {
@@ -1342,6 +1386,20 @@ function wrapText(text2, maxW, maxLines, measure) {
   }
   lines.push(line);
   return lines.map((l) => truncateToWidth(l, maxW, measure)).filter(Boolean);
+}
+function inTwo(text2, measure, short = 84) {
+  const words = text2.split(/\s+/);
+  let best = [text2], w = measure(text2);
+  if (w > short) {
+    for (let i = 1; i < words.length; i++) {
+      const two = [words.slice(0, i).join(" "), words.slice(i).join(" ")], longer = Math.max(...two.map(measure));
+      if (longer < w) {
+        w = longer;
+        best = two;
+      }
+    }
+  }
+  return best;
 }
 
 // src/layouts/kinship.js
@@ -1577,8 +1635,8 @@ function clusters(main, outer) {
   });
   return [...out.values()];
 }
-function arrange(data, o) {
-  const { center, form, open, opened, limit, W, keep } = o;
+function arrange(data, o2) {
+  const { center, form, open, opened, limit, W, keep } = o2;
   const side = /* @__PURE__ */ new Map();
   const pos = /* @__PURE__ */ new Map(), cards = /* @__PURE__ */ new Map(), routes = /* @__PURE__ */ new Map(), toggles = [], again = [];
   const S = form === "stack" ? null : columns(form);
@@ -2042,7 +2100,7 @@ function cardFace(node, card, env) {
     if (alone) behind(at[name], tw);
     if (owner) bar(-T - 8);
   }
-  if ([lifeSpan(node), node.sub, node.note].some((x) => x && !drawn.has(String(x)))) cut = true;
+  if ([node.reading, lifeSpan(node), node.sub, node.note].some((x) => x && !drawn.has(String(x)))) cut = true;
   let fs = Math.min(22, Math.round(h * 0.31)), large;
   for (const least = fs * 0.75; ; fs--) {
     large = wrapText(label, w - 10, h > 80 ? 3 : 2, (s) => env.measure(s, `700 ${fs}px ${titleFont}`));
@@ -2052,7 +2110,175 @@ function cardFace(node, card, env) {
   return { ops, far, cut };
 }
 
+// src/strings.js
+var en = {
+  view: "View",
+  zoomIn: "Zoom in",
+  zoomOut: "Zoom out",
+  fit: "Fit to view",
+  back: "Back",
+  fullscreen: "Full screen",
+  exitFullscreen: "Exit full screen",
+  wheelHint: "Hold Ctrl and scroll to zoom",
+  wheelHintMac: "Hold \u2318 and scroll to zoom",
+  touchHint: "Use two fingers to move the graph",
+  centre: "centre",
+  of: (i, n2) => `${i} of ${n2}`,
+  linked: (n2) => `${n2} linked`,
+  more: (n2, what) => `${n2} more${what ? ` ${what}` : ""}`,
+  showing: (n2) => `Showing ${n2} more`,
+  hiding: (n2) => `${n2} hidden`,
+  parents: (n2, name) => `Show ${n2 === 1 ? "1 parent" : `${n2} parents`} of ${name}`,
+  family: (n2, name) => `Show ${n2} more in the family of ${name}`,
+  siblings: (n2, name) => `Show ${n2 === 1 ? "1 sibling" : `${n2} siblings`} of ${name}`,
+  partners: (n2, name) => `Show ${n2} more from other marriages of ${name}`,
+  recentre: (n2, name) => `Centre on ${name} to see ${n2} more`,
+  holdings: (n2, name) => `Show ${n2} more linked to ${name}`,
+  also: (n2, name) => `${name}, listed more than once`,
+  hide: (name) => `Hide this branch of ${name}`,
+  parentOf: (name) => `parent of ${name}`,
+  childOf: (name) => `child of ${name}`,
+  partnerOf: (name) => `partner of ${name}`,
+  holds: (share, name) => share ? `holds ${share} of ${name}` : `holds ${name}`,
+  heldBy: (share, name) => share ? `${share} held by ${name}` : `held by ${name}`,
+  chargeOn: (what, name) => `${what || "charge"} on ${name}`,
+  heirOf: (name) => `possible heir of ${name}`,
+  hasHeir: (name) => `possible heir: ${name}`,
+  link: "Link",
+  spelling: "Spelling",
+  spellings: (n2) => `${n2} more spellings`,
+  noFurther: "no further links",
+  born: "born",
+  died: "died",
+  graph: "Graph",
+  related: (name) => name ? `related to ${name}` : "related",
+  uncertain: "uncertain"
+};
+var hr = {
+  view: "Prikaz",
+  zoomIn: "Pove\u0107aj",
+  zoomOut: "Smanji",
+  fit: "Prika\u017Ei sve",
+  back: "Natrag",
+  fullscreen: "Cijeli zaslon",
+  exitFullscreen: "Zatvori cijeli zaslon",
+  wheelHint: "Za pove\u0107anje dr\u017Eite Ctrl i pomi\u010Dite kota\u010Di\u0107",
+  wheelHintMac: "Za pove\u0107anje dr\u017Eite \u2318 i pomi\u010Dite kota\u010Di\u0107",
+  touchHint: "Prikaz pomi\u010Dite s dva prsta",
+  centre: "u sredi\u0161tu",
+  of: (i, n2) => `${i} od ${n2}`,
+  linked: (n2) => `povezano: ${n2}`,
+  more: (n2, what) => `jo\u0161 ${n2}${what ? ` (${what})` : ""}`,
+  showing: (n2) => `Prikazano jo\u0161: ${n2}`,
+  hiding: (n2) => `Skriveno: ${n2}`,
+  parents: (n2, name) => `Prika\u017Ei roditelje (${n2}): ${name}`,
+  family: (n2, name) => `Prika\u017Ei obitelj (jo\u0161 ${n2}): ${name}`,
+  siblings: (n2, name) => `Prika\u017Ei bra\u0107u i sestre (${n2}): ${name}`,
+  partners: (n2, name) => `Prika\u017Ei druge brakove (jo\u0161 ${n2}): ${name}`,
+  recentre: (n2, name) => `Sredi\u0161te na osobu ${name} (jo\u0161 ${n2})`,
+  holdings: (n2, name) => `Prika\u017Ei jo\u0161 ${n2}: ${name}`,
+  also: (n2, name) => `${name}, navedeno vi\u0161e puta`,
+  hide: (name) => `Sakrij granu: ${name}`,
+  parentOf: (name) => `roditelj osobe ${name}`,
+  childOf: (name) => `dijete osobe ${name}`,
+  partnerOf: (name) => `partner osobe ${name}`,
+  holds: (share, name) => share ? `udio ${share}: ${name}` : `u vlasni\u0161tvu: ${name}`,
+  heldBy: (share, name) => share ? `udio ${share} ima ${name}` : `vlasnik: ${name}`,
+  chargeOn: (what, name) => `${what || "teret"}: ${name}`,
+  heirOf: (name) => `mogu\u0107i nasljednik osobe ${name}`,
+  hasHeir: (name) => `mogu\u0107i nasljednik: ${name}`,
+  link: "Veza",
+  spelling: "Oblik",
+  spellings: (n2) => `jo\u0161 oblika: ${n2}`,
+  noFurther: "nema daljnjih veza",
+  born: "ro\u0111enje",
+  died: "smrt",
+  graph: "Graf",
+  related: (name) => name ? `povezano: ${name}` : "povezano",
+  uncertain: "nesigurno"
+};
+var LOCALES = { en, hr };
+var WORDS = {
+  en: { sh: "Serbo-Croatian", hbs: "Serbo-Croatian", cnr: "Montenegrin" },
+  hr: { sh: "srpskohrvatski", hbs: "srpskohrvatski", cnr: "crnogorski" }
+};
+function resolveStrings(locale, overrides) {
+  const tag = String(locale ?? "en").replace(/[.@].*/, "").replace(/_/g, "-");
+  const key = tag.toLowerCase().split("-")[0], own = overrides?.language, said = /* @__PURE__ */ new Map();
+  let names;
+  const list = (...locales) => new Intl.DisplayNames(locales, { type: "language", fallback: "none" });
+  const browser = (code) => {
+    try {
+      names ?? (names = list(tag, "en"));
+    } catch {
+    }
+    try {
+      return (names ?? (names = list("en"))).of(code);
+    } catch {
+      return "";
+    }
+  };
+  const language = (code) => {
+    if (!said.has(code)) said.set(code, own?.(code) || (WORDS[key] ?? WORDS.en)[String(code).toLowerCase().split(/[-_]/)[0]] || langTag(code) && browser(langTag(code)) || String(code));
+    return said.get(code);
+  };
+  return { ...en, ...LOCALES[key] ?? {}, ...overrides ?? {}, language };
+}
+var TAGS = /* @__PURE__ */ new Map();
+function langTag(code) {
+  if (!TAGS.has(code)) {
+    let tag = "";
+    try {
+      if (/^[a-z]{2,3}([-_]|$)/i.test(code)) tag = Intl.getCanonicalLocales(String(code).replace(/_/g, "-"))[0];
+    } catch {
+    }
+    TAGS.set(code, tag);
+  }
+  return TAGS.get(code);
+}
+var firstLang = (node) => [node?.lang].flat()[0];
+var languagesOf = (node, s) => (node.langLabel != null ? [String(node.langLabel)] : [node.lang].flat().filter(Boolean).map((code) => namer(s)(code) || String(code))).filter(Boolean);
+var PLAIN = /* @__PURE__ */ new Map();
+function namer(s) {
+  const key = s.language ? null : Object.keys(LOCALES).find((k) => LOCALES[k] === s);
+  if (key && !PLAIN.has(key)) PLAIN.set(key, resolveStrings(key).language);
+  return s.language ?? PLAIN.get(key) ?? String;
+}
+function namesIn(text2, nodes) {
+  const names = nodes.flatMap((n2) => {
+    const lang = langTag(firstLang(n2)), t = String(n2?.label ?? "").trim();
+    return [{ t, lang }, { t: String(n2?.reading ?? "").trim(), lang: lang && `${lang.split("-")[0]}-Latn`, of: t }];
+  }).filter((n2) => n2.t);
+  const out = [], letter = /[\p{L}\p{M}\p{N}]/u;
+  let rest = String(text2 ?? ""), last = null;
+  const behind = (n2, at) => rest.slice(0, at) === " (" || rest.slice(0, at) === ", " && /^(,|$)/.test(rest.slice(at + n2.t.length));
+  const rank = (n2, at) => !n2.of ? 1 : n2.of === last && behind(n2, at) ? 2 : 0;
+  while (names.length) {
+    let at = -1, who = -1;
+    names.forEach(({ t }, k) => {
+      let i = rest.indexOf(t);
+      while (i >= 0 && (i && letter.test(rest[i - 1]) || letter.test(rest[i + t.length] ?? " "))) i = rest.indexOf(t, i + 1);
+      if (i < 0) return;
+      const longer = who < 0 ? 0 : t.length - names[who].t.length;
+      if (who < 0 || i < at || i === at && (longer > 0 || !longer && rank(names[k], i) > rank(names[who], i))) {
+        at = i;
+        who = k;
+      }
+    });
+    if (who < 0) break;
+    const [name] = names.splice(who, 1);
+    names.push(name);
+    if (at) out.push(rest.slice(0, at));
+    out.push(name.lang ? { t: name.t, lang: name.lang } : name.t);
+    last = name.of ? null : name.t;
+    rest = rest.slice(at + name.t.length);
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
 // src/looks.js
+var EN = resolveStrings("en");
 var INK = "#22202b";
 var MUTED = "rgba(34,32,43,0.66)";
 var PILL_MAX = 168;
@@ -2075,7 +2301,7 @@ function ringColor(node, env) {
     if (c) return c;
   }
   if (node.type === "given" && node.gender && theme.genderColors?.[node.gender]) return theme.genderColors[node.gender];
-  return langColor(theme, node.lang);
+  return langColor(theme, firstLang(node));
 }
 var lineFont = (l, size, theme) => `${l.italic ? "italic " : ""}${l.weight} ${size}px ${theme.font}`;
 function stack(lines) {
@@ -2083,10 +2309,10 @@ function stack(lines) {
   const rest = total - lines[0].lh;
   let y = -total / 2, z = -rest / 2;
   return lines.map((l, i) => {
-    const o = { ...l, y: y + l.lh / 2 + l.size * 0.35, mid: y + l.lh / 2, alone: z + l.lh / 2 + l.size * 0.35 };
+    const o2 = { ...l, y: y + l.lh / 2 + l.size * 0.35, mid: y + l.lh / 2, alone: z + l.lh / 2 + l.size * 0.35 };
     y += l.lh;
     if (i) z += l.lh;
-    return o;
+    return o2;
   });
 }
 function fitsDisc(lines, r, pad) {
@@ -2111,9 +2337,17 @@ function discLook(node, env) {
   let size = widen && !isCenter ? Math.max(12, Math.round(13 * (0.85 + 0.3 * (node.popularity ?? 0.5)) * 2) / 2) : labelFontSize(node, isCenter);
   let main = line(String(node.label ?? ""), size, quiet ? 500 : 700, ink, quiet);
   if (widen && isCenter) while (size > 11 && main.w > CENTRE_MAX - 32) main = line(main.t, size -= 0.5, main.weight, ink, quiet);
-  const extra = [];
-  if (node.lang) extra.push(line(String(node.lang).toUpperCase(), isCenter ? 10.5 : 10, 600, muted));
-  if (node.ipa) extra.push(line(`/${node.ipa}/`, isCenter ? 11 : 10, 400, muted, true));
+  const extra = [], most = (isCenter ? CENTRE_MAX : PILL_MAX) - 28, wide = (px) => (t) => env.measure(t, lineFont({ weight: 500 }, px, theme));
+  const add = (t, px) => {
+    if (t) extra.push(line(widen ? truncateToWidth(t, most, wide(px)) : t, px, 500, muted));
+  };
+  add(node.reading && String(node.reading), isCenter ? 12 : 11);
+  const langs = languagesOf(node, env.strings ?? EN), lpx = isCenter ? 11.5 : 10.5, some = (n3) => langs.slice(0, n3).join(", ") + (n3 < langs.length ? ` +${langs.length - n3}` : "");
+  let n2 = isCenter ? langs.length : 1;
+  while (n2 > 1 && wide(lpx)(some(n2)) > most) n2--;
+  add(widen || !langTag(firstLang(node)) ? some(n2) : firstLang(node).toUpperCase(), lpx);
+  const ipx = isCenter ? 11 : 10, leaning = (t) => env.measure(t, lineFont({ italic: true, weight: 400 }, ipx, theme));
+  if (node.ipa) extra.push(line(`/${widen ? truncateToWidth(String(node.ipa), most - leaning("//"), leaning) : node.ipa}/`, ipx, 400, muted, true));
   const look = {
     kind: "disc",
     r,
@@ -2135,28 +2369,29 @@ function discLook(node, env) {
     return look;
   }
   const shaped = type === "surname" || quiet || type === "referent";
-  const options = [[main, ...extra], ...extra.length > 1 ? [[main, extra[0]]] : [], [main]];
+  const options = [...extra.map((_, i) => [main, ...extra.slice(0, extra.length - i)]), ...!widen && node.reading && extra[1] ? [[main, extra[1]]] : [], [main]];
   if (!shaped) {
-    for (const o of options) {
-      const lines2 = stack(o);
+    for (const o2 of options) {
+      const lines2 = stack(o2);
       if (fitsDisc(lines2, r, 3)) {
         look.lines = lines2;
-        if (o.length === options[0].length || !widen) return look;
+        if (o2.length === options[0].length || !widen) return look;
         break;
       }
     }
   }
   if (!widen && !shaped) {
-    look.lines ?? (look.lines = stack(extra.length && r >= 20 ? [main, extra[0]] : [main]));
+    const sub = r >= 20 && extra.find((l) => l.w <= 2 * r - 8);
+    look.lines ?? (look.lines = stack(sub ? [main, sub] : [main]));
     return look;
   }
-  const room = Math.max(17, Math.min(r, isCenter ? 34 : 24));
-  const lines = stack(options.find((o) => o.reduce((s, l) => s + l.lh, 0) <= 2 * room - 3) ?? [main]);
+  const half = extra.length > 1 && node.reading && !isCenter ? 25 : Math.max(17, Math.min(r, isCenter ? 34 : 24));
+  const lines = stack(isCenter ? options[0] : options.find((o2) => o2.reduce((s, l) => s + l.lh, 0) <= 2 * half - 3) ?? [main]);
   const tall = lines.reduce((s, l) => s + l.lh, 0);
-  look.hh = Math.max(shaped ? 14 : room, tall / 2 + 4);
-  const text2 = Math.min((isCenter ? CENTRE_MAX : PILL_MAX) - 24, Math.max(...lines.map((l) => l.w)));
-  look.hw = Math.max(look.hh, text2 / 2 + (isCenter ? 16 : 12));
-  look.rr = type === "surname" ? Math.min(9, look.hh) : look.hh;
+  look.hh = Math.max(shaped ? 14 : half, tall / 2 + 4);
+  const text2 = Math.min((isCenter ? CENTRE_MAX : PILL_MAX) - 24, Math.max(...lines.map((l) => l.w))), rr = look.rr = type === "surname" ? Math.min(9, look.hh) : look.hh;
+  const need = lines.map((l) => l.w / 2 + 5 + rr - Math.sqrt(Math.max(0, rr * rr - Math.max(0, Math.abs(l.mid) + l.size * 0.4 - look.hh + rr) ** 2)));
+  look.hw = Math.max(look.hh, text2 / 2 + (isCenter ? 16 : 12), Math.min((isCenter ? CENTRE_MAX : PILL_MAX) / 2, Math.max(...need)));
   look.fitW = 2 * look.hw - 18;
   look.lines = lines;
   return look;
@@ -2203,7 +2438,7 @@ var push = (map, key, v) => {
   if (l) l.push(v);
   else map.set(key, [v]);
 };
-function drawLooks(ctx, items, theme, o = {}) {
+function drawLooks(ctx, items, theme, o2 = {}) {
   const levels = /* @__PURE__ */ new Map();
   for (const it of items) {
     const a = Math.round(it.opacity * it.look.alpha * 20) / 20;
@@ -2213,8 +2448,8 @@ function drawLooks(ctx, items, theme, o = {}) {
   ctx.setLineDash([]);
   for (const [alpha, all] of [...levels].sort((a, b) => a[0] - b[0])) {
     ctx.globalAlpha = alpha;
-    const list = !o.sprite ? all : all.filter(({ look, x, y }) => {
-      const s = o.sprite(look);
+    const list = !o2.sprite ? all : all.filter(({ look, x, y }) => {
+      const s = o2.sprite(look);
       if (s) ctx.drawImage(s.canvas, x - s.half, y - s.half, 2 * s.half, 2 * s.half);
       return !s;
     });
@@ -2243,18 +2478,18 @@ function drawLooks(ctx, items, theme, o = {}) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    drawText(ctx, all, theme, o);
+    drawText(ctx, all, theme, o2);
   }
   ctx.restore();
 }
-function drawText(ctx, list, theme, o) {
+function drawText(ctx, list, theme, o2) {
   const inside2 = /* @__PURE__ */ new Map(), outside = [];
   for (const it of list) {
     const { look, lp, x, y } = it;
-    if (!look.lines || o.noText?.(it)) continue;
+    if (!look.lines || o2.noText?.(it)) continue;
     const out = look.below || lp && !lp.inside && !lp.hidden;
     look.lines.forEach((l, i) => {
-      if (i && o.noSub) return;
+      if (i && o2.noSub) return;
       const size = !i && lp?.size ? lp.size : l.size, font = size === l.size ? l.font : lineFont(l, size, theme);
       if (i) {
         push(inside2, font, [l.t, x, y + (out || lp?.hidden ? l.alone : l.y), l.fill]);
@@ -2491,6 +2726,7 @@ function escapeXml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
 }
 var f = (v) => Math.round(v * 10) / 10;
+var o = (v) => Math.round(v * 100) / 100;
 function sceneToSVG(scene) {
   const out = [];
   const font = escapeXml(scene.font ?? "sans-serif");
@@ -2498,21 +2734,22 @@ function sceneToSVG(scene) {
   out.push(`<rect x="${f(scene.vx ?? 0)}" y="${f(scene.vy ?? 0)}" width="${f(scene.W)}" height="${f(scene.H)}" fill="${escapeXml(scene.background)}"/>`);
   out.push('<g class="mg-hulls">');
   for (const h of scene.hulls ?? []) {
-    out.push(`<path d="${h.d}" fill="${escapeXml(h.color)}" fill-opacity="${f(h.alpha)}" fill-rule="evenodd" stroke="${escapeXml(h.color)}" stroke-opacity="${f(Math.min(1, h.alpha * 3))}" stroke-width="1"/>`);
-    if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(h.color)}"${h.labelAlpha < 1 ? ` fill-opacity="${f(h.labelAlpha)}"` : ""}>${escapeXml(h.label)}</text>`);
+    out.push(`<path d="${h.d}" fill="${escapeXml(h.color)}" fill-opacity="${o(h.alpha)}" fill-rule="evenodd" stroke="${escapeXml(h.color)}" stroke-opacity="${o(Math.min(1, h.alpha * 3))}" stroke-width="1"/>`);
+    if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(h.color)}"${h.labelAlpha < 1 ? ` fill-opacity="${o(h.labelAlpha)}"` : ""}>${escapeXml(h.label)}</text>`);
   }
   out.push("</g>");
+  const words = [];
   out.push('<g class="mg-edges">');
   for (const e of scene.edges ?? []) {
     const dash = e.dash && e.dash.length ? ` stroke-dasharray="${e.dash.join(" ")}"` : "";
-    const pen = `stroke="${escapeXml(e.stroke)}" stroke-width="${f(e.width)}" stroke-opacity="${f(e.alpha ?? 1)}"${dash}`;
+    const pen = `stroke="${escapeXml(e.stroke)}" stroke-width="${f(e.width)}" stroke-opacity="${o(e.alpha ?? 1)}"${dash}`;
     if (e.d) out.push(`<path d="${e.d}" fill="none" ${pen}/>`);
     else out.push(`<line x1="${f(e.x1)}" y1="${f(e.y1)}" x2="${f(e.x2)}" y2="${f(e.y2)}" ${pen}/>`);
     const ux = e.ux ?? (e.x2 - e.x1) / (Math.hypot(e.x2 - e.x1, e.y2 - e.y1) || 1), uy = e.uy ?? (e.y2 - e.y1) / (Math.hypot(e.x2 - e.x1, e.y2 - e.y1) || 1);
     if (e.arrow) {
       const a = Math.atan2(uy, ux), s = 7;
       const p = (dx, dy) => `${f(e.x2 + dx * Math.cos(a) - dy * Math.sin(a))},${f(e.y2 + dx * Math.sin(a) + dy * Math.cos(a))}`;
-      out.push(`<polygon points="${p(0, 0)} ${p(-s, s / 2)} ${p(-s, -s / 2)}" fill="${escapeXml(e.stroke)}" fill-opacity="${f(e.alpha ?? 1)}"/>`);
+      out.push(`<polygon points="${p(0, 0)} ${p(-s, s / 2)} ${p(-s, -s / 2)}" fill="${escapeXml(e.stroke)}" fill-opacity="${o(e.alpha ?? 1)}"/>`);
     }
     const mx = e.mx ?? (e.x1 + e.x2) / 2, my = e.my ?? (e.y1 + e.y2) / 2;
     if (e.strike) {
@@ -2523,7 +2760,7 @@ function sceneToSVG(scene) {
       out.push(`<circle cx="${f(mx)}" cy="${f(my)}" r="6.5" fill="${escapeXml(scene.background)}" stroke="${escapeXml(e.stroke)}"/>`);
       out.push(`<text x="${f(mx)}" y="${f(my + 3)}" text-anchor="middle" font-size="9" font-weight="700" fill="${escapeXml(e.stroke)}">?</text>`);
     }
-    if (e.label) out.push(`<text x="${f(mx)}" y="${f(my - 8)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(scene.ink)}">${escapeXml(e.label)}</text>`);
+    if (e.label) words.push(`<text x="${f(mx)}" y="${f(my - 8)}" text-anchor="middle" font-size="11" font-weight="600" stroke="${escapeXml(scene.background)}" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="${escapeXml(scene.ink)}">${escapeXml(e.label)}</text>`);
   }
   out.push("</g>");
   out.push('<g class="mg-nodes">');
@@ -2550,7 +2787,7 @@ function sceneToSVG(scene) {
   out.push("</g>");
   if (scene.captions?.length) {
     out.push('<g class="mg-captions">');
-    for (const c of scene.captions) out.push(`<text x="${f(c.x)}" y="${f(c.y + 4)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${escapeXml(c.fill)}">${escapeXml(c.t)}</text>`);
+    for (const c of scene.captions) out.push(`<text x="${f(c.x)}" y="${f(c.y + 4)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${escapeXml(c.fill)}"${c.alpha < 1 ? ` fill-opacity="${o(c.alpha)}"` : ""}>${escapeXml(c.t)}</text>`);
     out.push("</g>");
   }
   out.push('<g class="mg-chips">');
@@ -2559,7 +2796,7 @@ function sceneToSVG(scene) {
     out.push(`<text x="${f(c.x + c.w / 2)}" y="${f(c.y + c.h / 2)}" text-anchor="middle" dominant-baseline="middle" font-size="${c.size ?? 9}" font-weight="500" fill="${escapeXml(c.ink)}">${escapeXml(c.label)}</text>`);
   }
   out.push("</g>");
-  out.push("</svg>");
+  out.push(...words, "</svg>");
   return out.join("\n");
 }
 
@@ -2575,43 +2812,43 @@ function paintOps(ctx, ops) {
   let font = "";
   ctx.setLineDash([]);
   ctx.textBaseline = "alphabetic";
-  for (const o of ops) {
-    if (o.k === "box") {
+  for (const o2 of ops) {
+    if (o2.k === "box") {
       ctx.beginPath();
-      roundRectPath(ctx, o.x, o.y, o.w, o.h, o.r ?? 0);
-      if (o.fill) {
-        ctx.fillStyle = o.fill;
+      roundRectPath(ctx, o2.x, o2.y, o2.w, o2.h, o2.r ?? 0);
+      if (o2.fill) {
+        ctx.fillStyle = o2.fill;
         ctx.fill();
       }
-      if (o.stroke && o.lw !== 0) {
-        ctx.strokeStyle = o.stroke;
-        ctx.lineWidth = o.lw ?? 1;
-        if (o.dash) ctx.setLineDash(o.dash);
+      if (o2.stroke && o2.lw !== 0) {
+        ctx.strokeStyle = o2.stroke;
+        ctx.lineWidth = o2.lw ?? 1;
+        if (o2.dash) ctx.setLineDash(o2.dash);
         ctx.stroke();
-        if (o.dash) ctx.setLineDash([]);
+        if (o2.dash) ctx.setLineDash([]);
       }
-    } else if (o.k === "text") {
-      const f2 = o.f ?? (o.f = `${o.italic ? "italic " : ""}${o.weight ?? 400} ${o.size}px ${o.family}`);
+    } else if (o2.k === "text") {
+      const f2 = o2.f ?? (o2.f = `${o2.italic ? "italic " : ""}${o2.weight ?? 400} ${o2.size}px ${o2.family}`);
       if (f2 !== font) {
         ctx.font = f2;
         font = f2;
       }
-      ctx.fillStyle = o.fill;
-      ctx.textAlign = o.align ?? "left";
-      ctx.fillText(o.t, o.x, o.y);
-    } else if (o.k === "path") {
-      const p = path2d(o.d);
+      ctx.fillStyle = o2.fill;
+      ctx.textAlign = o2.align ?? "left";
+      ctx.fillText(o2.t, o2.x, o2.y);
+    } else if (o2.k === "path") {
+      const p = path2d(o2.d);
       if (!p) continue;
       ctx.save();
-      ctx.translate(o.x, o.y);
-      ctx.scale(o.s ?? 1, o.s ?? 1);
-      if (o.fill) {
-        ctx.fillStyle = o.fill;
+      ctx.translate(o2.x, o2.y);
+      ctx.scale(o2.s ?? 1, o2.s ?? 1);
+      if (o2.fill) {
+        ctx.fillStyle = o2.fill;
         ctx.fill(p);
       }
-      if (o.stroke) {
-        ctx.strokeStyle = o.stroke;
-        ctx.lineWidth = o.lw ?? 1.8;
+      if (o2.stroke) {
+        ctx.strokeStyle = o2.stroke;
+        ctx.lineWidth = o2.lw ?? 1.8;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         ctx.stroke(p);
@@ -2623,12 +2860,12 @@ function paintOps(ctx, ops) {
 var n = (v) => Math.round(v * 100) / 100;
 var ANCHOR = { center: "middle", right: "end" };
 function opsToSVG(ops) {
-  return ops.map((o) => {
-    const paint = `fill="${o.fill ? escapeXml(o.fill) : "none"}"` + (o.stroke && o.lw !== 0 ? ` stroke="${escapeXml(o.stroke)}" stroke-width="${n(o.lw ?? 1)}"${o.dash ? ` stroke-dasharray="${o.dash.join(" ")}"` : ""}` : "");
-    if (o.k === "box") return `<rect x="${n(o.x)}" y="${n(o.y)}" width="${n(o.w)}" height="${n(o.h)}" rx="${n(Math.min(o.r ?? 0, o.w / 2, o.h / 2))}" ${paint}/>`;
-    if (o.k === "path") return `<path d="${o.d}" transform="translate(${n(o.x)} ${n(o.y)}) scale(${n(o.s ?? 1)})" stroke-linecap="round" stroke-linejoin="round" ${paint}/>`;
-    const anchor = ANCHOR[o.align] ? ` text-anchor="${ANCHOR[o.align]}"` : "";
-    return `<text x="${n(o.x)}" y="${n(o.y)}"${anchor} font-size="${n(o.size)}" font-weight="${o.weight ?? 400}"${o.italic ? ' font-style="italic"' : ""} font-family="${escapeXml(o.family)}" fill="${escapeXml(o.fill)}">${escapeXml(o.t)}</text>`;
+  return ops.map((o2) => {
+    const paint = `fill="${o2.fill ? escapeXml(o2.fill) : "none"}"` + (o2.stroke && o2.lw !== 0 ? ` stroke="${escapeXml(o2.stroke)}" stroke-width="${n(o2.lw ?? 1)}"${o2.dash ? ` stroke-dasharray="${o2.dash.join(" ")}"` : ""}` : "");
+    if (o2.k === "box") return `<rect x="${n(o2.x)}" y="${n(o2.y)}" width="${n(o2.w)}" height="${n(o2.h)}" rx="${n(Math.min(o2.r ?? 0, o2.w / 2, o2.h / 2))}" ${paint}/>`;
+    if (o2.k === "path") return `<path d="${o2.d}" transform="translate(${n(o2.x)} ${n(o2.y)}) scale(${n(o2.s ?? 1)})" stroke-linecap="round" stroke-linejoin="round" ${paint}/>`;
+    const anchor = ANCHOR[o2.align] ? ` text-anchor="${ANCHOR[o2.align]}"` : "";
+    return `<text x="${n(o2.x)}" y="${n(o2.y)}"${anchor} font-size="${n(o2.size)}" font-weight="${o2.weight ?? 400}"${o2.italic ? ' font-style="italic"' : ""} font-family="${escapeXml(o2.family)}" fill="${escapeXml(o2.fill)}">${escapeXml(o2.t)}</text>`;
   }).join("");
 }
 
@@ -2776,7 +3013,7 @@ function drawChipBatch(ctx, boxes, theme) {
 function convexHull(points2) {
   const pts = points2.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (pts.length <= 2) return pts;
-  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const cross = (o2, a, b) => (a[0] - o2[0]) * (b[1] - o2[1]) - (a[1] - o2[1]) * (b[0] - o2[0]);
   const lower = [];
   for (const p of pts) {
     while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
@@ -2803,9 +3040,9 @@ function hullPolygon(circles, pad = 12, samples = 12) {
   }
   return convexHull(pts);
 }
-function outlineCircles(o) {
-  const ix = o.hw - o.rr, iy = o.hh - o.rr, out = [];
-  for (const sx of ix > 0.5 ? [-1, 1] : [0]) for (const sy of iy > 0.5 ? [-1, 1] : [0]) out.push({ x: o.x + sx * ix, y: o.y + sy * iy, r: o.rr });
+function outlineCircles(o2) {
+  const ix = o2.hw - o2.rr, iy = o2.hh - o2.rr, out = [];
+  for (const sx of ix > 0.5 ? [-1, 1] : [0]) for (const sy of iy > 0.5 ? [-1, 1] : [0]) out.push({ x: o2.x + sx * ix, y: o2.y + sy * iy, r: o2.rr });
   return out;
 }
 var CLEAR = 5;
@@ -2830,35 +3067,35 @@ function groupAreas(own, others, pad = 12, tight = false, mates = []) {
     x1 = Math.max(x1, x);
     y1 = Math.max(y1, y);
   }
-  const reaches = (o) => {
-    if (o.x + o.hw < x0 - CLEAR || o.x - o.hw > x1 + CLEAR || o.y + o.hh < y0 - CLEAR || o.y - o.hh > y1 + CLEAR) return false;
+  const reaches = (o2) => {
+    if (o2.x + o2.hw < x0 - CLEAR || o2.x - o2.hw > x1 + CLEAR || o2.y + o2.hh < y0 - CLEAR || o2.y - o2.hh > y1 + CLEAR) return false;
     for (let s = 0; s < sides.length; s += 4) {
       const ux = sides[s + 2], uy = sides[s + 3];
-      if (ux * (o.y - sides[s + 1]) - uy * (o.x - sides[s]) + Math.abs(uy) * (o.hw - o.rr) + Math.abs(ux) * (o.hh - o.rr) + o.rr < -CLEAR) return false;
+      if (ux * (o2.y - sides[s + 1]) - uy * (o2.x - sides[s]) + Math.abs(uy) * (o2.hw - o2.rr) + Math.abs(ux) * (o2.hh - o2.rr) + o2.rr < -CLEAR) return false;
     }
     return true;
   };
   const strangers = others.filter(reaches), among = strangers.concat(mates.filter(reaches));
   if (!among.length) return [{ own, rings: [poly] }];
-  const size = (x1 - x0) * (y1 - y0), least = own.reduce((m, o) => Math.min(m, o.hw, o.hh), Infinity) + pad;
+  const size = (x1 - x0) * (y1 - y0), least = own.reduce((m, o2) => Math.min(m, o2.hw, o2.hh), Infinity) + pad;
   const cell = Math.max(2, Math.sqrt(size / 1e6), Math.min(1.2 * least, Math.max(5, Math.min(10, Math.sqrt(size / 5e3)))));
   const left = x0 - 1.5 * cell, top = y0 - 1.5 * cell, w = Math.ceil((x1 - left) / cell) + 3, h = Math.ceil((y1 - top) / cell) + 3;
   const member = new Float32Array(w * h).fill(FAR), other = new Float32Array(w * h).fill(FAR), edge = new Float32Array(w * h).fill(FAR);
   const crowd = tight || strangers.length > 2 * own.length;
-  const near = (o, r, nearest, line) => {
-    const i0 = Math.max(0, Math.floor((o.x - o.hw - r - left) / cell)), i1 = Math.min(w - 1, Math.ceil((o.x + o.hw + r - left) / cell));
-    const j0 = Math.max(0, Math.floor((o.y - o.hh - r - top) / cell)), j1 = Math.min(h - 1, Math.ceil((o.y + o.hh + r - top) / cell));
+  const near = (o2, r, nearest, line) => {
+    const i0 = Math.max(0, Math.floor((o2.x - o2.hw - r - left) / cell)), i1 = Math.min(w - 1, Math.ceil((o2.x + o2.hw + r - left) / cell));
+    const j0 = Math.max(0, Math.floor((o2.y - o2.hh - r - top) / cell)), j1 = Math.min(h - 1, Math.ceil((o2.y + o2.hh + r - top) / cell));
     for (let j = j0; j <= j1; j++) {
-      const dy = Math.abs(top + j * cell - o.y) - o.hh + o.rr;
+      const dy = Math.abs(top + j * cell - o2.y) - o2.hh + o2.rr;
       for (let i = i0, k = j * w + i0; i <= i1; i++, k++) {
-        const dx = Math.abs(left + i * cell - o.x) - o.hw + o.rr, d = (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o.rr;
+        const dx = Math.abs(left + i * cell - o2.x) - o2.hw + o2.rr, d = (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o2.rr;
         if (d < nearest[k]) nearest[k] = d;
         if (line) line[k] = soft2(line[k], d - CLEAR, ROUND);
       }
     }
   };
-  for (const o of among) near(o, CLEAR + ROUND, other, edge);
-  for (const o of own) near(o, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, member);
+  for (const o2 of among) near(o2, CLEAR + ROUND, other, edge);
+  for (const o2 of own) near(o2, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, member);
   const from = new Float32Array(h).fill(-Infinity), to = new Float32Array(h).fill(Infinity);
   for (let j = 0; j < h; j++) for (let s = 0; s < sides.length; s += 4) {
     const uy = sides[s + 3], c = sides[s + 2] * (top + j * cell - sides[s + 1]) + uy * sides[s] - ROUND;
@@ -2875,15 +3112,15 @@ function groupAreas(own, others, pad = 12, tight = false, mates = []) {
   };
   const D = new Float32Array(w * h).fill(NaN), part = new Int32Array(w * h), todo = new Int32Array(w * h), parts = [];
   const at = (k) => D[k] === D[k] ? D[k] : D[k] = depth(k);
-  for (const o of own) {
-    const k = Math.floor((o.y - top) / cell) * w + Math.floor((o.x - left) / cell);
+  for (const o2 of own) {
+    const k = Math.floor((o2.y - top) / cell) * w + Math.floor((o2.x - left) / cell);
     const start = [k, k + 1, k + w, k + w + 1].reduce((a, b) => at(b) > at(a) ? b : a);
     if (at(start) <= 0) continue;
     if (part[start]) {
-      parts[part[start] - 1].push(o);
+      parts[part[start] - 1].push(o2);
       continue;
     }
-    const p = parts.push([o]);
+    const p = parts.push([o2]);
     let n3 = 0;
     const go = (c) => {
       if (!part[c] && at(c) > 0) {
@@ -3046,6 +3283,17 @@ function fitTo(b, v) {
     panY: axis(b.y0, b.y1, h, v.pad.t, v.anchor.y)
   };
 }
+function nudge(view, b, v, ok) {
+  const s = view.scale, most = {
+    panX: [v.pad.l - b.x0 * s, v.W - v.pad.r - b.x1 * s],
+    panY: [v.pad.t - b.y0 * s, v.H - v.pad.b - b.y1 * s]
+  };
+  if (ok(view)) return view;
+  for (let k = 1; k <= 8; k++) for (const axis of ["panY", "panX"]) for (const end of most[axis]) {
+    const moved = { ...view, [axis]: view[axis] + (end - view[axis]) * k / 8 };
+    if (ok(moved)) return moved;
+  }
+}
 function clampPan(view, b, W, H, keep = 80) {
   const { scale } = view;
   const k = (len) => Math.min(keep, len * scale / 2);
@@ -3092,6 +3340,8 @@ var LAYER_SIDE = 8192;
 var LAYER_AREA = 4096 * 4096;
 var clock = () => typeof performance !== "undefined" ? performance.now() : Date.now();
 var BESIDE = 20;
+var CAPTION_PX = 11.5;
+var captionLines = (c) => (c.lines ?? [c.t]).map((t, i, all) => ({ t, y: c.y + (i - (all.length - 1) / 2) * 13 }));
 var sideOf = (look, lp) => BESIDE + Math.max(look.hw, look.foot ? look.foot.w / 2 : 0, lp?.box && !lp.inside ? Math.abs(lp.dx) + (lp.box.x1 - lp.box.x0) / 2 : 0);
 var belongs = (n2, set) => set.has(n2.id) || (n2.type !== "stub" ? false : n2.toggle === "also" ? set.has(n2.of) : n2.toggle ? null : !!n2.members?.length && n2.members.every((id) => set.has(id)));
 var hits = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
@@ -3146,6 +3396,7 @@ var Renderer = class {
     this.showRings = true;
     this.widen = true;
     this.percent = void 0;
+    this.strings = void 0;
     this.reducedMotion = false;
     this.onFrame = null;
     this.nodeState = /* @__PURE__ */ new Map();
@@ -3439,7 +3690,8 @@ var Renderer = class {
         widen,
         family: family2,
         card,
-        percent: this.percent
+        percent: this.percent,
+        strings: this.strings
       });
       this._looks.set(n2.id, had = { n: n2, card, isCenter, widen, family: family2, look });
     }
@@ -3479,15 +3731,15 @@ var Renderer = class {
       if (!s) continue;
       live.add(n2.id);
       const look = this.lookOf(n2);
-      let o = ns.get(n2.id);
-      if (!o) ns.set(n2.id, o = { x: 0, y: 0, opacity: 1 });
-      o.x = s.x;
-      o.y = s.y;
-      o.opacity = Math.max(0, Math.min(1, s.opacity)) * (this.nodeAlpha ? this.nodeAlpha(n2.id) : 1);
-      o.hw = look.hw;
-      o.hh = look.hh;
-      o.rr = look.rr;
-      o.visualRadius = look.r ?? Math.max(look.hw, look.hh);
+      let o2 = ns.get(n2.id);
+      if (!o2) ns.set(n2.id, o2 = { x: 0, y: 0, opacity: 1 });
+      o2.x = s.x;
+      o2.y = s.y;
+      o2.opacity = Math.max(0, Math.min(1, s.opacity)) * (this.nodeAlpha ? this.nodeAlpha(n2.id) : 1);
+      o2.hw = look.hw;
+      o2.hh = look.hh;
+      o2.rr = look.rr;
+      o2.visualRadius = look.r ?? Math.max(look.hw, look.hh);
     }
     for (const id of ns.keys()) if (!live.has(id)) ns.delete(id);
     const styles = this._styleMap();
@@ -3527,10 +3779,10 @@ var Renderer = class {
     if (on) {
       for (const n2 of this.nodes) {
         if (!this._chipsVisibleFor(n2)) continue;
-        const o = this.nodeState.get(n2.id);
-        if (!o || o.opacity < 0.3) continue;
+        const o2 = this.nodeState.get(n2.id);
+        if (!o2 || o2.opacity < 0.3) continue;
         for (const b of this.chipOffsets(n2)) {
-          out.push({ nodeId: n2.id, chip: b.chip, x: o.x + b.x, y: o.y + b.y, w: b.w, h: b.h, opacity: o.opacity });
+          out.push({ nodeId: n2.id, chip: b.chip, x: o2.x + b.x, y: o2.y + b.y, w: b.w, h: b.h, opacity: o2.opacity });
         }
       }
     }
@@ -3551,19 +3803,22 @@ var Renderer = class {
       b.y1 = Math.max(b.y1, y1);
     };
     for (const n2 of this.nodes) {
-      const o = this.nodeState.get(n2.id);
-      if (!o || o.opacity < 0.01) continue;
+      const o2 = this.nodeState.get(n2.id);
+      if (!o2 || o2.opacity < 0.01) continue;
       const side = sideOf(this.lookOf(n2));
-      add(o.x - side, o.y - o.hh - 26, o.x + side, o.y + o.hh + 26);
+      add(o2.x - side, o2.y - o2.hh - 26, o2.x + side, o2.y + o2.hh + 26);
     }
     for (const c of this.chipBoxes) add(c.x - 4, c.y - 4, c.x + c.w + 4, c.y + c.h + 4);
-    for (const c of this.captions) add(c.x - c.hw - 4, c.y - 12, c.x + c.hw + 4, c.y + 12);
+    for (const c of this.captions) add(c.x - c.hw - 4, c.y - c.hh - 4, c.x + c.hw + 4, c.y + c.hh + 4);
     for (const p of this.labelPlacement.values()) if (p.box && !p.inside) add(p.box.x0, p.box.y0, p.box.x1, p.box.y1);
     for (const [id, g] of [...this.edgeGeom, ...this.linkGeom]) {
       if (this.quiet?.has(id) && !this.inHand(g.edge)) continue;
       for (const [x, y] of g.pts ?? [[g.x1, g.y1], [g.x2, g.y2]]) add(x - 8, y - 8, x + 8, y + 8);
     }
-    if (this.groups?.length) add(b.x0 - 30, b.y0 - 34, b.x1 + 30, b.y1 + 30);
+    if (this.groups?.length) {
+      add(b.x0 - 30, b.y0 - 34, b.x1 + 30, b.y1 + 30);
+      for (const { at } of this.hullShapes()) if (at) add(at.x - at.hw - 4, at.y - 11, at.x + at.hw + 4, at.y + 11);
+    }
     if (this.guide) add(this.W / 2 - this.guide.rx * 0.5 - 2, this.H / 2 - this.guide.ry * 0.5 - 2, this.W / 2 + this.guide.rx * 0.5 + 2, this.H / 2 + this.guide.ry * 0.5 + 2);
     const cp = this.theme.centerAura ? this.springNodes.get(this.centerId) : null;
     if (cp && !this.cards) add(cp.x - 110, cp.y - 110, cp.x + 110, cp.y + 110);
@@ -3580,6 +3835,7 @@ var Renderer = class {
     ctx.fillStyle = this.theme.background;
     ctx.fillRect(0, 0, W, H);
     const cached = opts.overlays && this._cacheable(), layer = cached ? this._ensureLayer(W, H) : null;
+    const lod = !layer && this.perf.motionLOD && this._movingNow && this.nodes.length > this.perf.lodMinNodes;
     if (layer) {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3594,7 +3850,7 @@ var Renderer = class {
       ctx.save();
       ctx.translate(this._panX, this._panY);
       ctx.scale(this._scale, this._scale);
-      this._drawBase(ctx, this.viewRect(), this.perf.motionLOD && this._movingNow && this.nodes.length > this.perf.lodMinNodes);
+      this._drawBase(ctx, this.viewRect(), lod);
       ctx.restore();
       if (opts.overlays) {
         this._drawCost = clock() - t0;
@@ -3604,7 +3860,7 @@ var Renderer = class {
     ctx.save();
     ctx.translate(this._panX, this._panY);
     ctx.scale(this._scale, this._scale);
-    this._drawOverlay(ctx);
+    this._drawOverlay(ctx, lod);
     ctx.restore();
     if (opts.overlays && this._loading) this._drawSpinner(ctx, W / 2, H / 2);
   }
@@ -3655,9 +3911,9 @@ var Renderer = class {
     return this.edges.filter((e) => this.quiet.has(e.id) && this.inHand(e)).map((e) => e.id).join();
   }
   /** Hovered / selected / focused edges and chips, the way to the centre, highlight, hover and focus rings. */
-  _drawOverlay(ctx) {
+  _drawOverlay(ctx, lod = false) {
     this._drawTrail(ctx);
-    const ids = [this.hoveredEdgeId, this.selectedEdgeId, this.focusedEdgeId].filter(Boolean);
+    const ids = [this.hoveredEdgeId, this.selectedEdgeId, this.focusedEdgeId].filter(Boolean), words = [];
     if (ids.length) {
       const set = new Set(ids);
       drawEdges(ctx, this.edges.filter((e) => set.has(e.id)), this.nodeState, this.theme, {
@@ -3666,8 +3922,14 @@ var Renderer = class {
         edgeAlpha: this.edgeAlpha,
         hoveredEdgeId: this.hoveredEdgeId,
         selectedEdgeId: this.selectedEdgeId,
-        focusedEdgeId: this.focusedEdgeId
+        focusedEdgeId: this.focusedEdgeId,
+        words
       });
+    }
+    if (ids.length || this.trail) this._drawAbove(ctx, /* @__PURE__ */ new Set([...this.trail?.edges ?? [], ...ids]), lod);
+    for (const [g, label] of words) drawEdgeLabel(ctx, g, label, this.theme);
+    if (this.trail) {
+      for (const id of this.trail.nodes) if (id !== this.centerId && id !== this.hoveredId && id !== this.selectedId) this._ring(ctx, id, 0.5, this.theme.path ?? this.theme.accent, 0.9, 1.8);
     }
     const hc = this.hoveredChip, fc = this.focusedChip;
     if (hc || fc) {
@@ -3826,9 +4088,9 @@ var Renderer = class {
     for (const g of this.groups || []) {
       let alpha = 0, far = 0;
       for (const id of g.members || []) {
-        const o = this.nodeState.get(id), s = this.springNodes.get(id);
-        if (!o || !s || Math.max(o.opacity, s.targetOpacity) < 0.05) continue;
-        alpha = Math.max(alpha, o.opacity);
+        const o2 = this.nodeState.get(id), s = this.springNodes.get(id);
+        if (!o2 || !s || Math.max(o2.opacity, s.targetOpacity) < 0.05) continue;
+        alpha = Math.max(alpha, o2.opacity);
         far = Math.max(far, Math.hypot(s.x - s.targetX, 3 * s.vx), Math.hypot(s.y - s.targetY, 3 * s.vy));
       }
       alpha *= Math.max(0, Math.min(1, (40 - far) / 32));
@@ -3853,8 +4115,12 @@ var Renderer = class {
       nodes.push({ n: n2, x: s.targetX, y: s.targetY });
       key += `;${n2.id},${Math.round(s.targetX * 4)},${Math.round(s.targetY * 4)}`;
     }
-    const state = { key, groups: this.groups, captions: this.captions, labels: this.labelPlacement };
-    if (Object.keys(state).some((k) => state[k] !== this._areas?.[k])) this._areas = { ...state, of: /* @__PURE__ */ new Map(), todo: [...this.groups] };
+    const state = { key, groups: this.groups, captions: this.captions, labels: this.labelPlacement }, { sight } = this;
+    if (Object.keys(state).some((k) => state[k] !== this._areas?.[k])) this._areas = { ...state, sight, of: /* @__PURE__ */ new Map(), todo: [...this.groups] };
+    else if (this._areas.sight !== sight) {
+      if (!this._areas.todo) for (const a of [...this._areas.of.values()].flat()) a.at = null;
+      Object.assign(this._areas, { sight, todo: this._areas.todo ?? [] });
+    }
     const { of, todo } = this._areas;
     if (!todo) return of;
     for (const q of nodes) {
@@ -3873,10 +4139,10 @@ var Renderer = class {
         if (is) own.push(boxes[0]);
         else if (is === false) others.push(...boxes);
       }
-      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own: own2, rings: rings2 }) => ({ own: new Set(own2.map((o) => o.id)), rings: rings2, curves: rings2.map(roundCorners), at: null })));
+      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own: own2, rings: rings2 }) => ({ own: new Set(own2.map((o2) => o2.id)), rings: rings2, curves: rings2.map(roundCorners), at: null })));
     }
     if (steps-- < 1) return null;
-    const spots = this.groups.flatMap((g) => g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank, box: extent(area.rings[0]) })) : []);
+    const spots = this.groups.flatMap((g) => g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank, box: extent(area.rings[0]) })) : []).sort((a, b) => a.rank - b.rank);
     const taken = [...this.captions, ...nodes.flatMap((q) => q.boxes)], up = 19 + Math.max(12, ...this.groups.map((g) => g.padding ?? 12));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const { boxes } of nodes) for (const b of boxes) {
@@ -3885,25 +4151,34 @@ var Renderer = class {
       x1 = Math.max(x1, b.x + b.hw + 12);
       y1 = Math.max(y1, b.y + b.hh + 12);
     }
-    const place = ({ g, area }, ...how) => area.at = hullLabelSpot(convexHull(area.rings[0]), this.measure(String(g.label), `600 11px ${this.theme.font}`), ...how);
-    for (const spot of spots.sort((a, b) => a.rank - b.rank)) {
-      const { g, area, rank } = spot, rate = ({ x, y, hw }) => {
-        let r = (x - hw < x0 || x + hw > x1 || y - 7 < y0 - 12 || y + 7 > y1 ? 8 : 0) + (y - 7 < y0 ? 2 : 0), mine = Infinity, other = Infinity;
-        if (rank && r) return Infinity;
-        const text2 = { x0: x - hw, y0: y, x1: x + hw, y1: y };
-        if (spots.some((s) => s.g !== g && hits(s.box, text2) && [-hw, 0, hw].some((dx) => inside(s.area.rings[0], x + dx, y)))) r += 4;
-        if (rank && r) return Infinity;
-        for (const { boxes: [o] } of nodes) {
-          const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw + o.rr), Math.max(0, Math.abs(y - o.y) - 7 - o.hh + o.rr)) - o.rr;
-          if (area.own.has(o.id)) mine = Math.min(mine, d);
-          else other = Math.min(other, d);
-        }
-        if (mine > other) r += 1;
-        return rank && r ? Infinity : r;
-      };
-      if (place(spot, taken, rate)) taken.push({ ...area.at, hh: 7 });
+    const over = (q, x, y, hw) => x + hw > q.x0 && x - hw < q.x1 && y + 7 > q.y0 && y - 7 < q.y1, whole = (q, x, y, hw) => x - hw >= q.x0 && x + hw <= q.x1 && y - 7 >= q.y0 && y + 7 <= q.y1;
+    const rate = ({ g, area }, { x, y, hw }, most) => {
+      let r = (x - hw < x0 || x + hw > x1 || y - 7 < y0 - 12 || y + 7 > y1 ? 8 : 0) + (y - 7 < y0 ? 2 : 0), mine = Infinity, other = Infinity;
+      if (sight && (!whole(sight.window, x, y, hw) || sight.buttons && over(sight.buttons, x, y, hw))) r += 8;
+      if (this.captions.some((c) => Math.abs(c.y - y) < c.hh + 7 && Math.abs(c.x - x) < c.hw + hw + 16)) r += 2;
+      if (r > most) return Infinity;
+      const text2 = { x0: x - hw, y0: y, x1: x + hw, y1: y };
+      if (spots.some((s) => s.g !== g && hits(s.box, text2) && [-hw, 0, hw].some((dx) => inside(s.area.rings[0], x + dx, y)))) r += 4;
+      if (r > most) return Infinity;
+      for (const { boxes: [o2] } of nodes) {
+        const d = Math.hypot(Math.max(0, Math.abs(x - o2.x) - hw - o2.hw + o2.rr), Math.max(0, Math.abs(y - o2.y) - 7 - o2.hh + o2.rr)) - o2.rr;
+        if (area.own.has(o2.id)) mine = Math.min(mine, d);
+        else other = Math.min(other, d);
+      }
+      if (mine > other) r += 1;
+      return r > most ? Infinity : r;
+    };
+    const place = (spot, ...how) => hullLabelSpot(convexHull(spot.area.rings[0]), this.measure(String(spot.g.label), `600 11px ${this.theme.font}`), ...how);
+    const put = (spot, at) => {
+      if (at) taken.push({ ...spot.area.at = at, hh: 7 });
+    };
+    for (const spot of spots) put(spot, place(spot, taken, (at) => rate(spot, at, spot.rank ? 0 : 3)));
+    for (const g of this.groups) if (g.label && of.get(g.id).length && of.get(g.id).every((a) => !a.at)) {
+      const all = spots.filter((s) => s.g === g), free = all.map((s) => ({ s, at: place(s, taken, (at) => rate(s, at, Infinity)) })).filter((x) => x.at);
+      const best = free.sort((a, b) => rate(a.s, a.at, Infinity) - rate(b.s, b.at, Infinity))[0];
+      if (best) put(best.s, best.at);
+      else all[0].area.at = place(all[0]);
     }
-    for (const spot of spots) if (!spot.rank && of.get(spot.g.id).every((a) => !a.at)) place(spot);
     this._areas.todo = null;
     return of;
   }
@@ -3970,20 +4245,37 @@ var Renderer = class {
     }
     ctx.stroke();
     ctx.restore();
-    const pills = this.nodes.map((node) => ({ node, look: this.lookOf(node), ...this.nodeState.get(node.id) })).filter((it) => it.look.kind === "stub" && it.opacity > 0.01);
-    if (pills.length) drawLooks(ctx, pills, theme, {});
-    for (const id of t.nodes) if (id !== this.centerId && id !== this.hoveredId && id !== this.selectedId) this._ring(ctx, id, 0.5, theme.path ?? theme.accent, 0.9, 1.8);
   }
-  _drawNodes(ctx, clip, lod) {
+  /** A line in hand is in front of other lines, but not of the nodes, headings and spellings that it runs behind. Pale ones stay as they are: drawn twice they would be stronger. */
+  _drawAbove(ctx, ids, lod) {
+    const lines = this.edges.filter((e) => ids.has(e.id) && this.edgeGeom.has(e.id)).map((e) => {
+      const g = this.edgeGeom.get(e.id);
+      return { ends: [e.from, e.to], pts: g.full ?? g.pts ?? [[g.x1, g.y1], [g.x2, g.y2]] };
+    });
+    const met = ({ x: bx, y: by, hw, hh, rr = 0 }, id) => {
+      const box = { x: bx, y: by, hw: hw + 2, hh: hh + 2, rr: rr + 2 };
+      return lines.some(({ ends, pts }) => !ends.includes(id) && pts.some(([x, y], i) => i > 0 && crosses(box, ...pts[i - 1], x, y)));
+    };
+    const over = new Set(this.nodes.filter((n2) => {
+      const o2 = this.nodeState.get(n2.id);
+      return o2 && o2.opacity >= 0.5 && met(o2, n2.id);
+    }).map((n2) => n2.id));
+    if (over.size) this._drawNodes(ctx, this.viewRect(), lod, over);
+    this._drawCaptions(ctx, (c) => !(this.captionAlpha?.(c.family) < 0.5) && met(c));
+    const chips = lod ? [] : this.chipBoxes.filter((b) => b.opacity >= 0.5 && met({ x: b.x + b.w / 2, y: b.y + b.h / 2, hw: b.w / 2, hh: b.h / 2, rr: b.h / 2 }));
+    if (chips.length) drawChipBatch(ctx, chips, this.theme);
+  }
+  /** `only`: a set of ids, or all. */
+  _drawNodes(ctx, clip, lod, only = null) {
     const small = this._scale < this.perf.labelMinScale, far = this._scale < this.perf.cardMinScale;
     const names = [], rest = [];
     let centre = null;
     for (const node of this.nodes) {
-      const o = this.nodeState.get(node.id);
-      if (!o || o.opacity < 0.01) continue;
+      const o2 = this.nodeState.get(node.id);
+      if (!o2 || o2.opacity < 0.01 || only && !only.has(node.id)) continue;
       const look = this.lookOf(node), lp = this.labelPlacement.get(node.id) ?? null, side = sideOf(look, lp);
-      if (!hits({ x0: o.x - side, y0: o.y - o.hh - 40, x1: o.x + side, y1: o.y + o.hh + 40 }, clip)) continue;
-      const it = { node, look, x: o.x, y: o.y, opacity: o.opacity, lp };
+      if (!hits({ x0: o2.x - side, y0: o2.y - o2.hh - 40, x1: o2.x + side, y1: o2.y + o2.hh + 40 }, clip)) continue;
+      const it = { node, look, x: o2.x, y: o2.y, opacity: o2.opacity, lp };
       if (node.id === this.centerId) centre = it;
       else if (it.look.kind === "disc" || it.look.kind === "stub") names.push(it);
       else rest.push(it);
@@ -4039,34 +4331,35 @@ var Renderer = class {
     }
     return s;
   }
-  _drawCaptions(ctx) {
-    if (!this.captions.length || this._scale < this.perf.labelMinScale) return;
-    const { theme } = this;
+  _drawCaptions(ctx, which = null) {
+    const captions = which ? this.captions.filter(which) : this.captions, { theme } = this;
+    if (!captions.length || this._scale < this.perf.labelMinScale) return;
     ctx.save();
-    ctx.font = `700 11.5px ${theme.font}`;
+    ctx.font = `700 ${CAPTION_PX}px ${theme.font}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.lineWidth = 4;
     ctx.lineJoin = "round";
-    ctx.strokeStyle = theme.labelBackground ?? theme.background;
-    for (const c of this.captions) {
+    ctx.strokeStyle = [theme.background, theme.labelBackground].find((c) => c && c !== "transparent") ?? "transparent";
+    for (const c of captions) {
       ctx.globalAlpha = this.captionAlpha ? this.captionAlpha(c.family) : 1;
-      ctx.strokeText(c.t, c.x, c.y);
       ctx.fillStyle = theme.edgeFamilies?.[c.family]?.stroke ?? theme.nodeSubLabel;
-      ctx.fillText(c.t, c.x, c.y);
+      const lines = captionLines(c);
+      for (const l of lines) ctx.strokeText(l.t, c.x, l.y);
+      for (const l of lines) ctx.fillText(l.t, c.x, l.y);
     }
     ctx.restore();
   }
   _ring(ctx, id, extra, color, alpha, width) {
-    const o = this.nodeState.get(id);
-    if (!o || o.opacity < 0.01) return;
+    const o2 = this.nodeState.get(id);
+    if (!o2 || o2.opacity < 0.01) return;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.setLineDash([]);
     ctx.beginPath();
-    outlinePath(ctx, o.x, o.y, o, extra);
+    outlinePath(ctx, o2.x, o2.y, o2, extra);
     ctx.stroke();
     ctx.restore();
   }
@@ -4131,8 +4424,8 @@ var Renderer = class {
     }
   }
   /** A resolved, renderer-independent description of the graph at rest (for SVG export). */
-  snapshotScene(o) {
-    return this._atRest(() => this._snapshot(o));
+  snapshotScene(o2) {
+    return this._atRest(() => this._snapshot(o2));
   }
   _snapshot({ fit = true, margin = 24 } = {}) {
     this._updateGeometry();
@@ -4199,14 +4492,14 @@ var Renderer = class {
     }
     const order = [...this.nodes].sort((a, b) => (a.id === this.centerId) - (b.id === this.centerId));
     for (const n2 of order) {
-      const o = this.nodeState.get(n2.id);
-      if (!o || o.opacity < 0.01) continue;
+      const o2 = this.nodeState.get(n2.id);
+      if (!o2 || o2.opacity < 0.01) continue;
       const look = this.lookOf(n2);
-      const node = { id: n2.id, x: o.x, y: o.y, r: o.visualRadius, hw: look.hw, hh: look.hh, alpha: o.opacity * (look.alpha ?? 1) };
+      const node = { id: n2.id, x: o2.x, y: o2.y, r: o2.visualRadius, hw: look.hw, hh: look.hh, alpha: o2.opacity * (look.alpha ?? 1) };
       node.ops = look.ops ?? nameOps(n2, look, this.labelPlacement.get(n2.id), theme);
       scene.nodes.push(node);
     }
-    for (const c of this.captions) scene.captions.push({ x: c.x, y: c.y, t: c.t, fill: theme.edgeFamilies?.[c.family]?.stroke ?? ink });
+    for (const c of this.captions) for (const l of captionLines(c)) scene.captions.push({ x: c.x, y: l.y, t: l.t, fill: theme.edgeFamilies?.[c.family]?.stroke ?? ink, alpha: this.captionAlpha?.(c.family) ?? 1 });
     for (const b of this.chipBoxes) {
       scene.chips.push({
         x: b.x,
@@ -4330,9 +4623,9 @@ var Controls = class {
    * @param {{zoom:(dir:1|-1)=>void, fit:()=>void, fullscreen:()=>void, back:()=>void}} host
    * @param {{strings:object, zoom?:boolean, fit?:boolean, fullscreen?:boolean, back?:boolean, position?:string}} o
    */
-  constructor(container, host, o) {
+  constructor(container, host, o2) {
     adoptStyles(container);
-    this.o = o;
+    this.o = o2;
     this.el = document.createElement("div");
     this.el.className = "mg-ui mg-controls";
     this.el.setAttribute("role", "group");
@@ -4346,15 +4639,15 @@ var Controls = class {
       this.buttons[key] = b;
       this._name(b, label);
     };
-    const s = o.strings;
+    const s = o2.strings;
     this.el.setAttribute("aria-label", s.view);
-    if (o.back) add("back", "back", s.back, () => host.back());
-    if (o.zoom !== false) {
+    if (o2.back) add("back", "back", s.back, () => host.back());
+    if (o2.zoom !== false) {
       add("in", "plus", s.zoomIn, () => host.zoom(1));
       add("out", "minus", s.zoomOut, () => host.zoom(-1));
     }
-    if (o.fit !== false) add("fit", "fit", s.fit, () => host.fit());
-    if (o.fullscreen !== false) add("full", "expand", s.fullscreen, () => host.fullscreen());
+    if (o2.fit !== false) add("fit", "fit", s.fit, () => host.fit());
+    if (o2.fullscreen !== false) add("full", "expand", s.fullscreen, () => host.fullscreen());
     container.appendChild(this.el);
     this.coarse = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
     this.row = false;
@@ -4528,18 +4821,20 @@ function pageScrolls(el) {
 }
 
 // src/tooltip.js
+var EN2 = resolveStrings("en");
 function escapeHtml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
-function defaultTooltip(node, said = []) {
-  const ipa = node.ipa ?? node.meta?.ipa;
-  const facts = [...said, node.lang, lifeSpan(node), node.sub, node.note, ipa ? `/${String(ipa).replace(/^\/|\/$/g, "")}/` : "", node.quality != null ? `quality: ${node.quality}` : ""].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
-  return `<strong>${escapeHtml(nameOf(node))}</strong>${facts.length ? `<div class="mg-dim">${facts.map(escapeHtml).join(" \xB7 ")}</div>` : ""}`;
+function defaultTooltip(node, said = [], strings = EN2) {
+  const ipa = node.ipa ?? node.meta?.ipa, tag = langTag(firstLang(node));
+  const facts = [...said, node.reading, languagesOf(node, strings).join(", "), lifeSpan(node), node.sub, node.note, ipa ? `/${String(ipa).replace(/^\/|\/$/g, "")}/` : "", node.quality != null ? `quality: ${node.quality}` : ""].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i);
+  return `<strong dir="auto"${tag ? ` lang="${tag}"` : ""}>${escapeHtml(nameOf(node))}</strong>${facts.length ? `<div class="mg-dim">${facts.map(escapeHtml).join(" \xB7 ")}</div>` : ""}`;
 }
 var Tooltip = class {
-  constructor(container) {
+  constructor(container, strings) {
     adoptStyles(container);
     this._box = container;
+    this._strings = strings;
     this._el = document.createElement("div");
     this._el.className = "mg-ui mg-tip";
     this._el.setAttribute("aria-hidden", "true");
@@ -4556,7 +4851,7 @@ var Tooltip = class {
     this._el.style.cssText = vars;
   }
   show(node, x, y, said) {
-    this.showHTML(this._renderFn === defaultTooltip ? defaultTooltip(node, said) : this._renderFn(node), x, y);
+    this.showHTML(this._renderFn === defaultTooltip ? defaultTooltip(node, said, this._strings) : this._renderFn(node), x, y);
   }
   /** Show caller-rendered HTML (already escaped) beside a canvas position, always inside the graph. */
   showHTML(html, x, y) {
@@ -5004,12 +5299,12 @@ function similarity(graph, opts) {
   });
   others.sort((a, b) => b.s - a.s || index.get(a.id) - index.get(b.id));
   const n2 = others.length, step = n2 > 150 && opts.declutter !== false ? Math.PI * (3 - Math.sqrt(5)) : Math.PI * 2 / Math.max(1, n2);
-  others.forEach((o, i) => {
-    const r = rMin + (1 - o.s) * (R - rMin);
+  others.forEach((o2, i) => {
+    const r = rMin + (1 - o2.s) * (R - rMin);
     const ang = startAngle + i * step;
-    out.set(o.id, { x: cx + r * sx * Math.cos(ang), y: cy + r * sy * Math.sin(ang) });
-    out.radius.set(o.id, r);
-    out.score.set(o.id, o.s);
+    out.set(o2.id, { x: cx + r * sx * Math.cos(ang), y: cy + r * sy * Math.sin(ang) });
+    out.radius.set(o2.id, r);
+    out.score.set(o2.id, o2.s);
   });
   return out;
 }
@@ -5048,8 +5343,8 @@ var Block = class {
     return d === Infinity ? 0 : d;
   }
 };
-function arrange2(kin, o) {
-  const { m, center, up, down, opened } = o;
+function arrange2(kin, o2) {
+  const { m, center, up, down, opened } = o2;
   const hw = m.w / 2, step = m.w + m.couple;
   const taken = /* @__PURE__ */ new Set();
   const unions = [];
@@ -5144,7 +5439,7 @@ function arrange2(kin, o) {
       }
       const others = kin.families(p).filter((f2) => !f2.kids.includes(id) && !ps.includes(f2.partner));
       const hidden = free([...new Set(others.flatMap((f2) => [f2.partner, ...f2.kids]))]);
-      const wide = isOpen(`partners:${p}`, gen === 0 && o.siblings);
+      const wide = isOpen(`partners:${p}`, gen === 0 && o2.siblings);
       toggle("partners", p, wide ? [] : hidden, wide, { s });
       if (wide) for (const f2 of others) outside.push({ marriage: f2, of: p, s, gen: row });
     });
@@ -5157,7 +5452,7 @@ function arrange2(kin, o) {
   if (trunk) {
     all.absorb(trunk, 0);
     const sibs = free(kin.siblings(center));
-    const shown = isOpen(`siblings:${center}`, o.siblings);
+    const shown = isOpen(`siblings:${center}`, o2.siblings);
     toggle("siblings", center, shown ? [] : sibs, shown);
     if (shown) {
       const order = kin.eldestFirst([center, ...sibs]), at = order.indexOf(center);
@@ -5436,9 +5731,9 @@ function registerLayout(name, fn) {
 }
 
 // src/layouts/declutter.js
-function declutter(targets, shapes, o) {
-  const cx = o.cx ?? o.W / 2, cy = o.cy ?? o.H / 2, gap = o.gap ?? 8, margin = o.margin ?? 8;
-  const rounds = o.rounds ?? 40, maxGrow = o.maxGrow ?? 2.4;
+function declutter(targets, shapes, o2) {
+  const cx = o2.cx ?? o2.W / 2, cy = o2.cy ?? o2.H / 2, gap = o2.gap ?? 8, margin = o2.margin ?? 8;
+  const rounds = o2.rounds ?? 40, maxGrow = o2.maxGrow ?? 2.4;
   const items = [];
   for (const [id, s] of shapes) {
     const p = targets.get(id);
@@ -5468,7 +5763,7 @@ function declutter(targets, shapes, o) {
     near = crowd ? found : Float64Array.from(found).sort();
     drift = 0;
   };
-  const need = items.reduce((s, a) => s + (2 * a.hw + gap) * (2 * a.hh + gap) * (a.rr >= a.hh ? 0.8 : 1), 0) / (0.6 * o.W * o.H);
+  const need = items.reduce((s, a) => s + (2 * a.hw + gap) * (2 * a.hh + gap) * (a.rr >= a.hh ? 0.8 : 1), 0) / (0.6 * o2.W * o2.H);
   let grow = Math.max(1, Math.min(maxGrow, Math.sqrt(need)));
   if (grow > 1) {
     for (const a of items) if (!a.fixed) {
@@ -5477,7 +5772,7 @@ function declutter(targets, shapes, o) {
     }
   }
   for (let pass = 1; ; pass++) {
-    const bx = o.W / 2 * grow - margin, by = o.H / 2 * grow - margin;
+    const bx = o2.W / 2 * grow - margin, by = o2.H / 2 * grow - margin;
     let moved = true;
     for (let k = 0; k < rounds && moved; k++) {
       moved = false;
@@ -5516,7 +5811,7 @@ function declutter(targets, shapes, o) {
         drift = Math.max(drift, Math.abs(a.x - a.x0), Math.abs(a.y - a.y0));
       }
     }
-    if (!moved || grow >= maxGrow || pass === o.passes) break;
+    if (!moved || grow >= maxGrow || pass === o2.passes) break;
     grow *= 1.08;
     for (const a of items) {
       if (a.fixed) continue;
@@ -5528,8 +5823,8 @@ function declutter(targets, shapes, o) {
   for (const a of items) if (!a.fixed) targets.set(a.id, { x: a.x, y: a.y - a.dy });
   return grow;
 }
-function seat(targets, shapes, o) {
-  const cx = o.cx ?? o.W / 2, cy = o.cy ?? o.H / 2, gap = o.gap ?? 3, items = [], fixed = [];
+function seat(targets, shapes, o2) {
+  const cx = o2.cx ?? o2.W / 2, cy = o2.cy ?? o2.H / 2, gap = o2.gap ?? 3, items = [], fixed = [];
   let hw = 0, hh = 0, area = 0, round = true;
   for (const [id, s] of shapes) {
     const p = targets.get(id);
@@ -5548,11 +5843,11 @@ function seat(targets, shapes, o) {
   if (!items.length) return;
   const dx = 2 * hw + gap, dy = (2 * hh + gap) * (round ? Math.sqrt(3) / 2 : 1), alike2 = items.length * dx * dy < 1.6 * area;
   const need = (alike2 ? items.length * dx * dy / 0.9 : area / 0.85) + fixed.reduce((s, f2) => s + 4 * (f2.hw + hw) * (f2.hh + hh), 0);
-  const grow = Math.max(1, Math.sqrt(need / (Math.PI / 4 * o.W * o.H)));
+  const grow = Math.max(1, Math.sqrt(need / (Math.PI / 4 * o2.W * o2.H)));
   for (const a of items) {
     a.x = cx + (a.x - cx) * grow;
     a.y = cy + (a.y - cy) * grow;
-    a.far = Math.round(Math.hypot((a.x - cx) * (o.H / o.W), a.y - cy) / dy);
+    a.far = Math.round(Math.hypot((a.x - cx) * (o2.H / o2.W), a.y - cy) / dy);
     a.turn = Math.atan2(a.y - cy, a.x - cx);
   }
   items.sort((a, b) => a.turn - b.turn);
@@ -5650,7 +5945,7 @@ function findRoom(targets, shapes, ids, { near, gap = 8 } = {}) {
     if (!shapes.has(id) || !targets.has(id)) continue;
     const s = at(id), to = near ?? s;
     const free = (x, y) => {
-      for (const o of taken) if (Math.abs(o.x - x) < o.hw + s.hw + gap && Math.abs(o.y - y) < o.hh + s.hh + gap && gapBetween(o, { ...s, x, y }) < gap) return false;
+      for (const o2 of taken) if (Math.abs(o2.x - x) < o2.hw + s.hw + gap && Math.abs(o2.y - y) < o2.hh + s.hh + gap && gapBetween(o2, { ...s, x, y }) < gap) return false;
       return true;
     };
     let best = free(s.x, s.y) ? s : null;
@@ -5673,9 +5968,9 @@ function findRoom(targets, shapes, ids, { near, gap = 8 } = {}) {
     taken.push(s);
   }
 }
-function spreadRows(targets, shapes, layers, o) {
-  const along = o.axis ?? "x", across = along === "x" ? "y" : "x";
-  const half = (s, d) => d === "x" ? s.hw : s.hh, gap = o.gap ?? 14;
+function spreadRows(targets, shapes, layers, o2) {
+  const along = o2.axis ?? "x", across = along === "x" ? "y" : "x";
+  const half = (s, d) => d === "x" ? s.hw : s.hh, gap = o2.gap ?? 14;
   const rows = /* @__PURE__ */ new Map();
   for (const [id, l] of layers) if (shapes.has(id) && targets.has(id)) {
     if (!rows.has(l)) rows.set(l, []);
@@ -5695,40 +5990,58 @@ function spreadRows(targets, shapes, layers, o) {
   for (let i = 1; i < list.length; i++) {
     const thick = (row) => Math.max(...row.map((id) => half(shapes.get(id), across)));
     const y0 = targets.get(list[i - 1][0])[across], y1 = targets.get(list[i][0])[across] + push2;
-    const need = thick(list[i - 1]) + thick(list[i]) + (o.rowGap ?? 34);
+    const need = thick(list[i - 1]) + thick(list[i]) + (o2.rowGap ?? 34);
     if (y1 - y0 < need) push2 += need - (y1 - y0);
     if (push2) for (const id of list[i]) targets.set(id, { ...targets.get(id), [across]: targets.get(id)[across] + push2 });
   }
 }
-function placeCaptions(sectors2, targets, shapes, o) {
-  const placed = [];
+function placeCaptions(sectors2, targets, shapes, o2) {
+  const placed = [...o2.placed ?? []], had = placed.length, { window: w, buttons } = o2;
+  const hidden = (at) => !!w && (gapBetween(at, buttons) < 2 || Math.abs(at.x - w.x) > w.hw - at.hw || Math.abs(at.y - w.y) > w.hh - at.hh);
   const solid = [...shapes].map(([id, s]) => {
     const p = targets.get(id);
     return { id, x: p.x, y: p.y + (s.dy ?? 0), hw: s.hw, hh: s.hh, rr: s.rr };
   });
-  const x0 = Math.min(...solid.map((s) => s.x - s.hw)), x1 = Math.max(...solid.map((s) => s.x + s.hw));
-  const y0 = Math.min(...solid.map((s) => s.y - s.hh)), y1 = Math.max(...solid.map((s) => s.y + s.hh));
-  const far = (p) => Math.hypot((p.x - o.cx) / o.sx, (p.y - o.cy) / o.sy);
-  const list = sectors2.map((sec) => ({ sec, c: o.text(sec.family), own: solid.filter((s) => o.familyOf(s.id) === sec.family) })).filter((x) => x.c && x.own.length).sort((a, b) => a.own.length - b.own.length);
+  const all = [...solid, ...placed];
+  let x0 = Math.min(...all.map((s) => s.x - s.hw)), x1 = Math.max(...all.map((s) => s.x + s.hw));
+  let y0 = Math.min(...all.map((s) => s.y - s.hh)), y1 = Math.max(...all.map((s) => s.y + s.hh));
+  const size = (w2, h) => Math.min((o2.W ?? 1) / w2, (o2.H ?? 1) / h), ends = /* @__PURE__ */ new Map();
+  for (const e of o2.edges ?? []) for (const [a, b] of [[e.from, e.to], [e.to, e.from]]) {
+    const p = targets.get(b);
+    if (p) {
+      if (!ends.has(a)) ends.set(a, []);
+      ends.get(a).push(p);
+    }
+  }
+  const far = (p) => Math.hypot((p.x - o2.cx) / o2.sx, (p.y - o2.cy) / o2.sy);
+  const list = sectors2.map((sec) => ({ sec, c: o2.text(sec.family), own: solid.filter((s) => o2.familyOf(s.id) === sec.family) })).filter((x) => x.c && x.own.length).sort((a, b) => a.own.length - b.own.length);
   for (const { sec, c, own } of list) {
-    const hw = c.w / 2, hh = 8, max = Math.max(...own.map(far));
+    const lines = c.lines ?? [c.t], hw = c.w / 2, hh = 1.5 + 6.5 * lines.length, max = Math.max(...own.map(far));
     let best = null;
     for (const s of own) {
-      const d = Math.hypot(s.x - o.cx, s.y - o.cy) || 1, ux = (s.x - o.cx) / d, uy = (s.y - o.cy) / d;
+      const d = Math.hypot(s.x - o2.cx, s.y - o2.cy) || 1, ux = (s.x - o2.cx) / d, uy = (s.y - o2.cy) / d;
       const spots = [];
       for (const v of [-1, 1]) for (const f2 of [0, 0.5, -0.5, 1, -1]) spots.push({ x: s.x + f2 * hw, y: s.y + v * (s.hh + hh + 3), out: v * uy, shift: Math.abs(f2) });
       for (const v of [-1, 1]) spots.push({ x: s.x + v * (s.hw + hw + 7), y: s.y, out: v * ux, shift: 0 });
       for (const p of spots) {
         const at = { x: p.x, y: p.y, hw, hh, rr: 0 };
-        if (solid.some((q) => q !== s && gapBetween(at, q) < 4) || placed.some((q) => gapBetween(at, q) < 7)) continue;
-        const over = Math.max(0, x0 - (p.x - hw)) + Math.max(0, p.x + hw - x1) + Math.max(0, y0 - (p.y - hh)) + Math.max(0, p.y + hh - y1);
-        const cost = (1 - p.out) * 34 + (max - far(s)) * 0.22 + p.shift * 12 + over * 0.6;
+        if (hidden(at) || solid.some((q) => q !== s && gapBetween(at, q) < 4) || placed.some((q) => gapBetween(at, q) < 7)) continue;
+        const wider = Math.max(0, x0 - (p.x - hw)) + Math.max(0, p.x + hw - x1), higher = Math.max(0, y0 - (p.y - hh)) + Math.max(0, p.y + hh - y1);
+        const loss = 1 - size(x1 - x0 + wider, y1 - y0 + higher) / size(x1 - x0, y1 - y0);
+        const on = (ends.get(s.id) ?? []).some((q) => crosses(at, s.x, s.y, q.x, q.y));
+        const cost = (1 - p.out) * 34 + (max - far(s)) * 0.22 + p.shift * 12 + (wider + higher) * 0.2 + loss * 240 + (on ? 36 : 0);
         if (!best || cost < best.cost) best = { cost, at };
       }
     }
-    if (best) placed.push({ family: sec.family, t: c.t, ...best.at });
+    if (!best) continue;
+    const { x, y } = best.at;
+    x0 = Math.min(x0, x - hw);
+    x1 = Math.max(x1, x + hw);
+    y0 = Math.min(y0, y - hh);
+    y1 = Math.max(y1, y + hh);
+    placed.push({ family: sec.family, t: c.t, lines, ...best.at });
   }
-  return placed;
+  return placed.slice(had);
 }
 
 // src/hash.js
@@ -5756,95 +6069,8 @@ function jitter(id, amp) {
   return { dx: (r() - 0.5) * amp, dy: (r() - 0.5) * amp };
 }
 
-// src/strings.js
-var en = {
-  view: "View",
-  zoomIn: "Zoom in",
-  zoomOut: "Zoom out",
-  fit: "Fit to view",
-  back: "Back",
-  fullscreen: "Full screen",
-  exitFullscreen: "Exit full screen",
-  wheelHint: "Hold Ctrl and scroll to zoom",
-  wheelHintMac: "Hold \u2318 and scroll to zoom",
-  touchHint: "Use two fingers to move the graph",
-  centre: "centre",
-  of: (i, n2) => `${i} of ${n2}`,
-  linked: (n2) => `${n2} linked`,
-  more: (n2, what) => `${n2} more${what ? ` ${what}` : ""}`,
-  showing: (n2) => `Showing ${n2} more`,
-  hiding: (n2) => `${n2} hidden`,
-  parents: (n2, name) => `Show ${n2 === 1 ? "1 parent" : `${n2} parents`} of ${name}`,
-  family: (n2, name) => `Show ${n2} more in the family of ${name}`,
-  siblings: (n2, name) => `Show ${n2 === 1 ? "1 sibling" : `${n2} siblings`} of ${name}`,
-  partners: (n2, name) => `Show ${n2} more from other marriages of ${name}`,
-  recentre: (n2, name) => `Centre on ${name} to see ${n2} more`,
-  holdings: (n2, name) => `Show ${n2} more linked to ${name}`,
-  also: (n2, name) => `${name}, listed more than once`,
-  hide: (name) => `Hide this branch of ${name}`,
-  parentOf: (name) => `parent of ${name}`,
-  childOf: (name) => `child of ${name}`,
-  partnerOf: (name) => `partner of ${name}`,
-  holds: (share, name) => share ? `holds ${share} of ${name}` : `holds ${name}`,
-  heldBy: (share, name) => share ? `${share} held by ${name}` : `held by ${name}`,
-  chargeOn: (what, name) => `${what || "charge"} on ${name}`,
-  heirOf: (name) => `possible heir of ${name}`,
-  hasHeir: (name) => `possible heir: ${name}`,
-  link: "Link",
-  spelling: "Spelling",
-  spellings: (n2) => `${n2} more spellings`,
-  noFurther: "no further links",
-  born: "born",
-  died: "died"
-};
-var hr = {
-  view: "Prikaz",
-  zoomIn: "Pove\u0107aj",
-  zoomOut: "Smanji",
-  fit: "Prika\u017Ei sve",
-  back: "Natrag",
-  fullscreen: "Cijeli zaslon",
-  exitFullscreen: "Zatvori cijeli zaslon",
-  wheelHint: "Za pove\u0107anje dr\u017Eite Ctrl i pomi\u010Dite kota\u010Di\u0107",
-  wheelHintMac: "Za pove\u0107anje dr\u017Eite \u2318 i pomi\u010Dite kota\u010Di\u0107",
-  touchHint: "Prikaz pomi\u010Dite s dva prsta",
-  centre: "u sredi\u0161tu",
-  of: (i, n2) => `${i} od ${n2}`,
-  linked: (n2) => `povezano: ${n2}`,
-  more: (n2, what) => `jo\u0161 ${n2}${what ? ` (${what})` : ""}`,
-  showing: (n2) => `Prikazano jo\u0161: ${n2}`,
-  hiding: (n2) => `Skriveno: ${n2}`,
-  parents: (n2, name) => `Prika\u017Ei roditelje (${n2}): ${name}`,
-  family: (n2, name) => `Prika\u017Ei obitelj (jo\u0161 ${n2}): ${name}`,
-  siblings: (n2, name) => `Prika\u017Ei bra\u0107u i sestre (${n2}): ${name}`,
-  partners: (n2, name) => `Prika\u017Ei druge brakove (jo\u0161 ${n2}): ${name}`,
-  recentre: (n2, name) => `Sredi\u0161te na osobu ${name} (jo\u0161 ${n2})`,
-  holdings: (n2, name) => `Prika\u017Ei jo\u0161 ${n2}: ${name}`,
-  also: (n2, name) => `${name}, navedeno vi\u0161e puta`,
-  hide: (name) => `Sakrij granu: ${name}`,
-  parentOf: (name) => `roditelj osobe ${name}`,
-  childOf: (name) => `dijete osobe ${name}`,
-  partnerOf: (name) => `partner osobe ${name}`,
-  holds: (share, name) => share ? `udio ${share}: ${name}` : `u vlasni\u0161tvu: ${name}`,
-  heldBy: (share, name) => share ? `udio ${share} ima ${name}` : `vlasnik: ${name}`,
-  chargeOn: (what, name) => `${what || "teret"}: ${name}`,
-  heirOf: (name) => `mogu\u0107i nasljednik osobe ${name}`,
-  hasHeir: (name) => `mogu\u0107i nasljednik: ${name}`,
-  link: "Veza",
-  spelling: "Oblik",
-  spellings: (n2) => `jo\u0161 oblika: ${n2}`,
-  noFurther: "nema daljnjih veza",
-  born: "ro\u0111enje",
-  died: "smrt"
-};
-var LOCALES = { en, hr };
-function resolveStrings(locale, overrides) {
-  const key = String(locale ?? "en").toLowerCase().split(/[-_]/)[0];
-  return { ...en, ...LOCALES[key] ?? {}, ...overrides ?? {} };
-}
-
 // src/a11y.js
-var EN = resolveStrings("en");
+var EN3 = resolveStrings("en");
 var HIDDEN = [
   "position:absolute",
   "width:1px",
@@ -5858,26 +6084,26 @@ var HIDDEN = [
   "border:0"
 ].join(";");
 function defaultDescribeNode(node, ctx = {}) {
-  const s = ctx.strings ?? EN;
+  const s = ctx.strings ?? EN3;
   if (node.type === "stub" && node.toggle === "also") return [s.also(1, ctx.ofLabel ?? node.label), node.share].filter(Boolean).join(", ");
   if (node.type === "stub" && node.toggle) return node.open ? s.hide(ctx.ofLabel ?? "") : s[node.toggle](node.count, ctx.ofLabel ?? "");
+  const links = ctx.edge && ctx.anchor ? (ctx.edges ?? [ctx.edge]).map((e) => String((ctx.describeEdge ?? defaultDescribeEdge)(e, ctx) ?? "")).filter(Boolean) : null;
   const parts = [node.type === "stub" && !(node.count == null && node.label) ? s.more(node.count ?? "", ctx.familyLabel ?? (node.family && node.family !== "holds" ? node.family : "")).trim() : nameOf(node)];
-  const about = [lifeSpan(node).replace(/^\* /, `${s.born} `).replace(/^† /, `${s.died} `), node.sub, node.note].filter(Boolean);
+  const about = [links?.some((t) => t.includes(`${nameOf(node)} (${node.reading})`)) ? "" : node.reading, lifeSpan(node).replace(/^\* /, `${s.born} `).replace(/^† /, `${s.died} `), node.sub, node.note].filter(Boolean);
   if (node.type !== "stub") parts.push(...about.filter((x, i) => about.indexOf(x) === i));
   if (ctx.isCenter) parts.push(s.centre);
-  if (ctx.edge && ctx.anchor) for (const e of ctx.edges ?? [ctx.edge]) parts.push((ctx.describeEdge ?? defaultDescribeEdge)(e, ctx));
-  else if (node.lang) parts.push(String(node.lang));
+  parts.push(...links ?? languagesOf(node, s));
   if (ctx.index != null && ctx.total != null) parts.push(s.of(ctx.index, ctx.total));
   return parts.join(", ");
 }
 function defaultDescribeEdge(edge, ctx = {}) {
-  const s = ctx.strings ?? EN;
+  const s = ctx.strings ?? EN3;
   const other = ctx.anchor ? nameOf(ctx.anchor) : null;
   const kin = kinOf(edge), read2 = kin ? null : (ctx.tieOf ?? tieOf)(edge);
   const tie = read2 === "holds" && edge.label && edge.share == null && !/\d/.test(edge.label) ? null : read2;
   const extra = [];
   if (edge.provenance && !(edge.provenance === "recorded" && (kin || tie))) extra.push(edge.provenance);
-  if (edge.certainty === "uncertain") extra.push("uncertain");
+  if (edge.certainty === "uncertain") extra.push(s.uncertain ?? "uncertain");
   if (edge.status && edge.status !== "open") extra.push(edge.status);
   const tail = extra.length ? ` (${extra.join(", ")})` : "";
   if (other != null && ctx.node) {
@@ -5888,8 +6114,10 @@ function defaultDescribeEdge(edge, ctx = {}) {
     if (tie === "charge") return (first ? s.chargeOn(edge.label, other) : `${edge.label ?? s.chargeOn("", "").trim()}, ${other}`) + tail;
     if (tie === "heir") return say((first ? s.heirOf : s.hasHeir)(other));
   }
-  const rel = edge.label ?? String(edge.family ?? edge.type ?? "related").replace(/[-_]/g, " ");
-  return (other ? `${rel} ${other}` : rel) + tail;
+  const label = String(edge.label ?? "").trim() || null, rel = label ?? edge.family ?? edge.type, words = label ?? String(rel).replace(/[-_]/g, " ");
+  if (rel == null) return (s.related ?? EN3.related)(other) + tail;
+  if (other && edge.directed !== false && rel !== edge.family && edge.to === ctx.node?.id && edge.from !== edge.to) return `${other} ${words} ${nameOf(ctx.node)}${tail}`;
+  return (other ? `${words} ${other}` : words) + tail;
 }
 var A11yMirror = class {
   /**
@@ -5903,12 +6131,13 @@ var A11yMirror = class {
   constructor(container, host, opts = {}) {
     this.host = host;
     this.opts = opts;
-    this.s = opts.strings ?? EN;
+    this.s = opts.strings ?? EN3;
     this.root = document.createElement("div");
     this.root.className = "mg-a11y";
     this.root.setAttribute("role", "application");
-    this.root.setAttribute("aria-roledescription", opts.roleDescription ?? "graph");
-    this.root.setAttribute("aria-label", opts.label ?? "Graph");
+    const what = this.s.graph ?? EN3.graph;
+    this.root.setAttribute("aria-roledescription", opts.roleDescription ?? what.toLowerCase());
+    this.root.setAttribute("aria-label", opts.label ?? what);
     this.root.style.cssText = HIDDEN;
     this.list = document.createElement("ul");
     this.list.setAttribute("role", "list");
@@ -5969,7 +6198,7 @@ var A11yMirror = class {
   sync(recentring = false) {
     const { nodes, centerId } = this.host.getScene();
     const hadFocus = this.hasFocus;
-    const keep = /* @__PURE__ */ new Set();
+    const keep = /* @__PURE__ */ new Set(), byId = new Map(nodes.map((n2) => [n2.id, n2]));
     for (const n2 of nodes) {
       keep.add(n2.id);
       let it = this.items.get(n2.id);
@@ -5986,8 +6215,8 @@ var A11yMirror = class {
         this.items.set(n2.id, it);
         this.list.appendChild(li);
       }
-      const isCenter = n2.id === centerId, text2 = this._describeNode(n2, { ...this.host.reasonOf?.(n2.id), isCenter });
-      if (it.text !== text2) it.btn.textContent = it.text = text2;
+      const isCenter = n2.id === centerId, reason = this.host.reasonOf?.(n2.id), text2 = this._describeNode(n2, { ...reason, isCenter });
+      if (it.text !== text2) this._write(it.btn, it.text = text2, [n2, ...reason?.anchor ? [reason.anchor] : [...languagesOf(n2, this.s).map((label) => ({ label })), byId.get(centerId)], byId.get(n2.of)]);
       if (it.isCenter !== isCenter) {
         it.isCenter = isCenter;
         if (isCenter) it.btn.setAttribute("aria-current", "true");
@@ -6034,7 +6263,7 @@ var A11yMirror = class {
     const c = nodes.find((n2) => n2.id === centerId);
     if (c) {
       const total = this.host.neighbours(centerId).filter((x) => x.edge).length;
-      this.announce(`${this._describeNode(c, { isCenter: true })}, ${this.s.linked(total)}`);
+      this.announce([this._describeNode(c, { isCenter: true }), this.s.linked(total)].filter(Boolean).join(", "), [c]);
     }
   }
   focusNode(id, { announce = true, move = true, from = null } = {}) {
@@ -6044,7 +6273,7 @@ var A11yMirror = class {
     this._details();
     if (move) this.items.get(id).btn.focus({ preventScroll: true });
     this.host.setFocus(id);
-    if (announce) this.announce(this._contextText(id, from));
+    if (announce) this.announce(this._contextText(id, from), this._pair(id, from));
     return true;
   }
   focusEdge(edgeId) {
@@ -6093,7 +6322,7 @@ var A11yMirror = class {
       b.type = "button";
       b.className = "mg-detail mg-edge";
       b.dataset.edgeId = edge.id;
-      b.textContent = `${this.s.link}: ${node.label} \u2013 ${other?.label ?? otherId}: ${this._describeEdge(edge, { anchor: other, node })}`;
+      this._write(b, `${this.s.link}: ${node.label} \u2013 ${other?.label ?? otherId}: `, [node, other], this._describeEdge(edge, { anchor: other, node }) ?? "", [other, node]);
       if (drawer) {
         b.setAttribute("aria-haspopup", "dialog");
         b.setAttribute("aria-controls", drawer);
@@ -6106,7 +6335,7 @@ var A11yMirror = class {
       b.className = "mg-detail mg-chip";
       b.dataset.chipId = chip.id;
       const st = chip.status && chip.status !== "open" ? ` (${chip.status})` : "";
-      b.textContent = chip.overflow ? this.s.spellings(chip.count) : `${this.s.spelling}: ${chip.label}${st}`;
+      this._write(b, chip.overflow ? this.s.spellings(chip.count) : `${this.s.spelling}: ${chip.label}${st}`, [{ lang: node.lang, ...chip }]);
       if (drawer) {
         b.setAttribute("aria-haspopup", "dialog");
         b.setAttribute("aria-controls", drawer);
@@ -6210,7 +6439,7 @@ var A11yMirror = class {
         }
         const nbs = this.host.neighbours(id).filter((x) => x.id !== this.anchorId);
         if (!nbs.length) {
-          this.announce(`${this._contextText(id)}; ${this.s.noFurther}`);
+          this.announce(`${this._contextText(id)}; ${this.s.noFurther}`, this._pair(id));
           break;
         }
         this.anchorStack.push(this.anchorId);
@@ -6254,13 +6483,34 @@ var A11yMirror = class {
     clearTimeout(this._liveTimer);
     this.live.textContent = "";
   }
-  announce(text2) {
+  /** Say a text; the names in it that belong to `nodes` are said in their own language. */
+  announce(text2, nodes = []) {
     if (!text2) return;
     clearTimeout(this._liveTimer);
     this.live.textContent = "";
-    this._liveTimer = setTimeout(() => {
-      this.live.textContent = text2;
-    }, 30);
+    this._liveTimer = setTimeout(() => this._write(this.live, text2, nodes), 30);
+  }
+  /** A text in an element, each name in it marked with its language; `then` goes on with a sentence that may name them the other way round. */
+  _write(el, text2, nodes, then = "", others = nodes) {
+    const parts = [...namesIn(text2, nodes), ...namesIn(then, others)];
+    el.textContent = "";
+    if (!parts.some((p) => p.lang)) {
+      el.textContent = `${text2 ?? ""}${then}`;
+      return;
+    }
+    const all = document.createElement("span");
+    for (const p of parts) {
+      const span = document.createElement("span");
+      if (p.lang) span.lang = p.lang;
+      span.textContent = p.t ?? p;
+      all.appendChild(span);
+    }
+    el.appendChild(all);
+  }
+  /** Whom a text about the node with this id may name: it, the one the reader comes from, the one that is the reason for it, and whose branch it opens. */
+  _pair(id, from = null) {
+    const { nodes } = this.host.getScene(), of = (x) => nodes.find((n2) => n2.id === x), node = of(id);
+    return [.../* @__PURE__ */ new Set([node, of(from ?? this.anchorId), this.host.reasonOf?.(id)?.anchor, node?.of == null ? null : of(node.of)])];
   }
   destroy() {
     clearTimeout(this._liveTimer);
@@ -6402,7 +6652,7 @@ function hitRadius(node, isCenter, isTouch) {
 }
 
 // src/index.js
-var VERSION = "0.3.1";
+var VERSION = "0.4.0";
 var EDGE_TOL_MOUSE = 6;
 var EDGE_TOL_TOUCH = 14;
 var DRAG_MOUSE = 4;
@@ -6473,6 +6723,7 @@ var MondoGraph = class {
     r.edgeAlpha = (e) => this._edgeAlphaOf(e);
     r.captionAlpha = (f2) => this._fadedFamilies?.has(f2) ? this._theme.fadeAlpha ?? 0.12 : 1;
     r.percent = percentFormat(opts.locale);
+    r.strings = this._strings;
     this._watched = [];
     this._rmMode = opts.reducedMotion ?? "auto";
     this._rmQuery = media("(prefers-reduced-motion: reduce)");
@@ -6482,7 +6733,7 @@ var MondoGraph = class {
       if (this._scheme === "auto") this.setColorScheme("auto");
     });
     this._full = new FullScreen(this._container, () => this._onFullScreen());
-    this._tooltip = new Tooltip(this._container);
+    this._tooltip = new Tooltip(this._container, this._strings);
     if (opts.renderTooltip) this._tooltip.setRenderFn(opts.renderTooltip);
     this._hint = new Hint(this._container);
     if (opts.controls !== false) {
@@ -6522,11 +6773,11 @@ var MondoGraph = class {
    * @param {string} id
    * @param {{push?:boolean, reason?:string}} [o]
    */
-  async setCenter(id, o = {}) {
+  async setCenter(id, o2 = {}) {
     id = String(id);
     const seq = ++this._setCenterSeq;
     const prev = this._centerId;
-    if (o.push !== false && prev != null && prev !== id) this._history.push(prev);
+    if (o2.push !== false && prev != null && prev !== id) this._history.push(prev);
     this._centerId = id;
     if (this._opts.getNeighbors) {
       const r = this._renderer;
@@ -6558,22 +6809,22 @@ var MondoGraph = class {
     this._sectorExtra = {};
     if (this._selectedId !== id) this._setSelected(null);
     this._relayout({ announce: true, view: "home" });
-    this._afterCenter(o.reason ?? "api");
+    this._afterCenter(o2.reason ?? "api");
   }
   /** Replace the whole graph (for callers that fetch themselves) and centre on `centerId`. */
-  setData(data, centerId, o = {}) {
+  setData(data, centerId, o2 = {}) {
     const known = this._nodeById;
     this._replaceData(data);
     this._keepOpened(known);
     const id = centerId != null ? String(centerId) : this._centerId ?? this._all.nodes[0]?.id ?? null;
     const prev = this._centerId;
-    if (o.push !== false && prev != null && id != null && prev !== id) this._history.push(prev);
+    if (o2.push !== false && prev != null && id != null && prev !== id) this._history.push(prev);
     this._centerId = id;
     this._sectorExtra = {};
     if (this._selectedId && !this._nodeById.has(this._selectedId)) this._setSelected(null);
     this.refreshTheme({ quiet: true });
     this._relayout({ announce: prev !== id, view: prev !== id ? "home" : "follow" });
-    if (prev !== this._centerId) this._afterCenter(o.reason ?? "data");
+    if (prev !== this._centerId) this._afterCenter(o2.reason ?? "data");
   }
   /**
    * Merge more nodes/edges/groups next to `anchorId` without re-centring.
@@ -6604,7 +6855,7 @@ var MondoGraph = class {
     this._mergeGroups(data.groups);
     const graph = this._graph(), shown = new Set(graph.nodes.map((n2) => n2.id)), name = this._nodeById.get(anchorId)?.label ?? anchorId;
     const say = (n2) => {
-      if (n2) this._mirror?.announce(this._strings.showing(n2) + (this._sceneNodeById.has(anchorId) ? `: ${name}` : ""));
+      if (n2) this._mirror?.announce(this._strings.showing(n2) + (this._sceneNodeById.has(anchorId) ? `: ${name}` : ""), [this._nodeById.get(anchorId)]);
     };
     if (this._layoutResult.cards || this._withheld.has(this._centerId)) {
       this._layAgain("follow");
@@ -6790,7 +7041,7 @@ var MondoGraph = class {
       const types = new Set(Object.keys(theme.typeColors ?? {}));
       for (const e of this._all.edges) if (e.family != null) families.add(String(e.family));
       for (const n2 of this._all.nodes) {
-        if (n2.lang != null) langs.add(String(n2.lang));
+        if (firstLang(n2)) langs.add(String(firstLang(n2)));
         if (n2.type != null && theme.typeColors) types.add(String(n2.type));
       }
       const tokens = readThemeTokens((name) => cs.getPropertyValue(name), { families, langs, types });
@@ -6848,10 +7099,31 @@ var MondoGraph = class {
   /**
    * Pan (and zoom out if needed) so that a node, or a list of nodes, is on screen and
    * clear of the buttons. `inset` is what covers the graph at its edges, such as an
-   * open drawer: {bottom: 280}.
+   * open drawer: {bottom: 280}. Once that is gone, `reveal(null)` takes the picture back: to
+   * the starting view, if it had that, with whatever has come since; else to where it was, unless
+   * something else has moved it or what was revealed would be out of sight there. Once the
+   * reader has moved it, it stays.
    */
   reveal(id, inset) {
-    this._reveal([id].flat().map(String), inset);
+    const r = this._renderer, same = (a, b) => Math.abs(a.scale / b.scale - 1) < 1e-3 && Math.hypot(a.panX - b.panX, a.panY - b.panY) < 0.5;
+    const last = this._aside, was = last && (last.auto || same(last.to, r.viewTarget) && last.version === this._layoutVersion) ? last : null;
+    this._aside = null;
+    if (id != null) {
+      const from = was?.from ?? r.viewTarget, auto = was?.auto ?? this._viewAuto, ids2 = [id].flat().map(String).filter((x) => this._sceneNodeById.has(x));
+      this._reveal(ids2, inset);
+      if (was || !same(from, r.viewTarget)) this._aside = { ...was, ids: ids2, from, auto, to: r.viewTarget, version: this._layoutVersion };
+      return;
+    }
+    if (!was) return;
+    const ids = was.ids.filter((x) => this._sceneNodeById.has(x)), clear = (list, v) => list.every((x) => this._isClear(x, r.W, r.H, v));
+    if (was.auto && this._fits()) {
+      this._home({ ...this._want, ...was.opened && { opened: true } });
+      for (const list of [ids, [r.focusedId].filter((x) => this._sceneNodeById.has(x))]) if (!clear(list)) this._reveal(list);
+    } else if (clear(ids, was.from)) {
+      this._viewAuto = was.auto;
+      r.animateView(was.from, 300);
+      this._syncControls();
+    }
   }
   /**
    * How a node is connected to the centre, over the links that are shown:
@@ -6876,8 +7148,8 @@ var MondoGraph = class {
     return this._full.on;
   }
   /** Vector snapshot (hulls, edges, nodes, labels, chips) as an SVG string. */
-  toSVG(o = {}) {
-    return sceneToSVG(this._renderer.snapshotScene(o));
+  toSVG(o2 = {}) {
+    return sceneToSVG(this._renderer.snapshotScene(o2));
   }
   /** Raster snapshot of the current view as a PNG Blob (`scale` × logical size). */
   toPNG(scale = 2) {
@@ -6910,7 +7182,7 @@ var MondoGraph = class {
     this._layoutVersion++;
     clearTimeout(this._spinnerTimer);
     this._unbindEvents();
-    for (const [q, type, fn, o] of this._watched) q.removeEventListener?.(type, fn, o);
+    for (const [q, type, fn, o2] of this._watched) q.removeEventListener?.(type, fn, o2);
     clearTimeout(this._idleTimer);
     this._full.destroy();
     this._mirror?.destroy();
@@ -6920,10 +7192,10 @@ var MondoGraph = class {
     this._tooltip.destroy();
   }
   // ── Private: setup ───────────────────────────────────────────────────────
-  _watch(target, type, fn, o) {
+  _watch(target, type, fn, o2) {
     if (!target?.addEventListener) return;
-    target.addEventListener(type, fn, o);
-    this._watched.push([target, type, fn, o]);
+    target.addEventListener(type, fn, o2);
+    this._watched.push([target, type, fn, o2]);
   }
   _isDark() {
     return this._scheme === "dark" || this._scheme === "auto" && !!media("(prefers-color-scheme: dark)")?.matches;
@@ -7103,6 +7375,7 @@ var MondoGraph = class {
     r.families = result.family instanceof Map ? result.family : null;
     r.guide = kind === "rings" ? { rx: Math.min(L.w, L.h) * L.stretch.x, ry: Math.min(L.w, L.h) * L.stretch.y } : null;
     r.captions = [];
+    this._headings = null;
     this._ways = this._arrows = null;
     this._buildScene(graph);
     this._letGo(graph, unsay);
@@ -7170,24 +7443,32 @@ var MondoGraph = class {
     } else if (res.layers) {
       spreadRows(this._targets, shapes, res.layers, { axis: this._layoutOpts.direction === "LR" ? "y" : "x", gap: 14, rowGap: 34 });
     } else {
-      const crowd = n2 > 150, o = { W: w, H: h, cx: W / 2, cy: H / 2, gap: crowd ? 3 : 8 };
-      if (crowd) seat(this._targets, shapes, o);
-      else declutter(this._targets, shapes, { ...o, maxGrow: 2.2 });
+      const crowd = n2 > 150, o3 = { W: w, H: h, cx: W / 2, cy: H / 2, gap: crowd ? 3 : 8 };
+      if (crowd) seat(this._targets, shapes, o3);
+      else declutter(this._targets, shapes, { ...o3, maxGrow: 2.2 });
     }
-    const labels = W >= 560 ? this._layoutOpts.sectorLabels : null;
+    const labels = this._layoutOpts.sectorLabels;
     if (!labels || !res.sectors) return;
     const r = this._renderer, textOf = typeof labels === "function" ? labels : (f2) => labels[f2];
-    r.captions = placeCaptions(res.sectors, this._targets, shapes, {
+    const wide = (t) => r.measure(t, `700 ${CAPTION_PX}px ${this._theme.font}`);
+    const o2 = {
+      W,
+      H,
       cx: W / 2,
       cy: H / 2,
       sx: stretch.x,
       sy: stretch.y,
       familyOf: (id) => res.family.get(id),
+      edges: this._scene.edges,
       text: (f2) => {
         const t = textOf(f2);
-        return t ? { t: String(t), w: r.measure(String(t), `700 11.5px ${this._theme.font}`) } : null;
+        if (!t) return null;
+        const lines = W < 560 ? inTwo(String(t), wide) : [String(t)];
+        return { t: String(t), lines, w: Math.max(...lines.map(wide)) };
       }
-    });
+    };
+    r.captions = placeCaptions(res.sectors, this._targets, shapes, o2);
+    this._headings = { ...o2, first: r.captions };
   }
   _buildScene(graph) {
     const res = this._layoutResult;
@@ -7209,6 +7490,7 @@ var MondoGraph = class {
   /** Point every spring at its target; new nodes start at `origin` (or the centre; cards fade in where they belong). */
   _applyTargets(origin) {
     const r = this._renderer;
+    this._behind = null;
     const { W, H } = r.containerSize;
     const cx = W / 2, cy = H / 2;
     const reduced = r.reducedMotion;
@@ -7223,8 +7505,8 @@ var MondoGraph = class {
       let s = r.springNodes.get(n2.id);
       if (!s) {
         const calm = !!this._layoutResult.cards;
-        const o = origin ?? (calm ? t : { x: cx, y: cy }), j = calm ? { dx: 0, dy: 0 } : jitter(n2.id, 40);
-        s = createSpringNode(o.x + j.dx, o.y + j.dy, 0);
+        const o2 = origin ?? (calm ? t : { x: cx, y: cy }), j = calm ? { dx: 0, dy: 0 } : jitter(n2.id, 40);
+        s = createSpringNode(o2.x + j.dx, o2.y + j.dy, 0);
         r.springNodes.set(n2.id, s);
       }
       s.targetX = t.x;
@@ -7261,8 +7543,8 @@ var MondoGraph = class {
     r.invalidate();
   }
   // ── Private: view ────────────────────────────────────────────────────────
-  /** World bounds of the given nodes (default: everything shown, with captions, outside names and hulls). */
-  _bounds(ids) {
+  /** World bounds of the given nodes, by default of everything shown: `all`, `bare` of the hulls, or only the nodes with their `names`. */
+  _bounds(ids, what = "all") {
     const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     const add = (x0, y0, x1, y1) => {
       b.x0 = Math.min(b.x0, x0);
@@ -7278,31 +7560,33 @@ var MondoGraph = class {
     if (b.x0 > b.x1) return null;
     if (!only) {
       const r = this._renderer;
-      for (const c of r.captions) add(c.x - c.hw, c.y - 9, c.x + c.hw, c.y + 9);
+      if (what !== "names") for (const c of r.captions) add(c.x - c.hw, c.y - c.hh - 1, c.x + c.hw, c.y + c.hh + 1);
       for (const p of r.labelPlacement.values()) if (p.box && !p.inside) add(p.box.x0, p.box.y0, p.box.x1, p.box.y1);
-      if (this._scene.groups.length) add(b.x0 - 12, b.y0 - 26, b.x1 + 12, b.y1 + 12);
+      if (what === "all" && this._scene.groups.length) add(b.x0 - 12, b.y0 - 26, b.x1 + 12, b.y1 + 12);
     }
     return b;
   }
-  /** Whether the view buttons lie on top of a node (one of `ids`, if given). */
-  _covers(v, c, ids) {
+  /** Whether the view buttons lie on top of a node (one of `ids`, if given), or of one of `heads`. */
+  _covers(v, c, ids, heads = []) {
+    const under = (x, y, hw, hh) => (x + hw) * v.scale + v.panX > c.x0 && (x - hw) * v.scale + v.panX < c.x1 && (y + hh) * v.scale + v.panY > c.y0 && (y - hh) * v.scale + v.panY < c.y1;
     for (const [id, s] of this._shapes()) {
-      if (ids && !ids.has(id)) continue;
-      const t = this._targets.get(id), x = t.x * v.scale + v.panX, y = (t.y + s.dy) * v.scale + v.panY;
-      if (x + s.hw * v.scale > c.x0 && x - s.hw * v.scale < c.x1 && y + s.hh * v.scale > c.y0 && y - s.hh * v.scale < c.y1) return true;
+      const t = this._targets.get(id);
+      if ((!ids || ids.has(id)) && under(t.x, t.y + s.dy, s.hw, s.hh)) return true;
     }
-    return false;
+    return heads.some((h) => under(h.x, h.y, h.hw, h.hh));
   }
   /**
    * The view that shows `box`; `whole` ignores readability. In order: everything, readable
-   * and clear of the buttons; the same a little smaller; everything, some of it under the
-   * buttons (`covered`); a part, beside the buttons if it is narrow or low enough for that.
-   * What the reader has just `opened` may make the picture a little smaller still.
+   * and clear of the buttons; the same a little smaller, and names perhaps not quite in the
+   * middle of the window; everything, some of it under the buttons (`covered`); a part, beside
+   * the buttons if it is narrow or low enough for that. What the reader has just `opened` may
+   * make the picture a little smaller still, and so may a small window (`tight`) before names are
+   * left out. `heads`: headings the buttons must not cover either.
    */
-  _fitFor(box, whole, opened) {
+  _fitFor(box, whole, opened, heads, tight) {
     const { W, H } = this._renderer.containerSize, small = W < 560 || H < 460, wall = Math.min(W, H * 1.7) >= 1700;
     const cards = !!this._layoutResult.cards, p = small ? 10 : 18, pad = { l: p, t: p, r: p, b: p };
-    const o = {
+    const o2 = {
       W,
       H,
       pad,
@@ -7312,34 +7596,103 @@ var MondoGraph = class {
       part: whole || small ? void 0 : cards ? 0.92 : 0.85
       // what does not fit anyway need not be tiny
     };
-    const c = this._controls?.box(W, H), free = (v2) => !c || !this._covers(v2, c), larger = (x, y) => y.scale - x.scale;
-    const v = fitTo(box, o);
+    const c = this._controls?.box(W, H), free = (v2) => !c || !this._covers(v2, c, null, heads), larger = (x, y) => y.scale - x.scale;
+    const v = fitTo(box, o2);
     if (v.whole && free(v)) return v;
-    const less = small ? opened ? 0.75 : cards ? 0.83 : 0.88 : 0.92, part = o.part ?? o.min;
-    const beside = c ? [{ [c.left ? "l" : "r"]: c.w }, { [c.top ? "t" : "b"]: c.h }].map((side) => ({ ...pad, ...side })) : [];
+    const less = small ? opened ? 0.75 : cards || tight ? 0.83 : 0.88 : 0.92, part = o2.part ?? o2.min;
+    const beside = c ? [{ [c.left ? "l" : "r"]: c.w }, { [c.top ? "t" : "b"]: c.h }].map((side2) => ({ ...pad, ...side2 })) : [];
     const roomy = beside.filter((q) => H - q.t - q.b >= H / 2 && W - q.l - q.r >= W / 2);
-    const all = [pad, ...roomy].map((q) => fitTo(box, { ...o, min: o.min * less, pad: q })).filter((x) => x.whole).sort(larger);
-    if (all.length) return all.find(free) ?? { ...v.whole ? v : all[0], covered: true };
+    const all = [pad, ...roomy].map((q) => fitTo(box, { ...o2, min: o2.min * less, pad: q })).filter((x) => x.whole).sort(larger);
+    const side = all.find(free);
+    for (let max = cards ? 0 : all[0]?.scale; max > (side?.scale ?? o2.min * less); max *= 0.98) {
+      const at = nudge(fitTo(box, { ...o2, min: 0, max }), box, o2, free);
+      if (at) return at;
+    }
+    if (all.length) return side ?? { ...v.whole ? v : all[0], covered: true };
     if (free(v)) return v;
     const room = (q, i) => i ? (H - q.t - q.b) / (box.y1 - box.y0) : (W - q.l - q.r) / (box.x1 - box.x0);
-    const views = beside.map((q, i) => ({ ...o, pad: q, part: Math.min(part, room(q, i)) })).filter((x) => x.part >= part * 0.9).map((x) => fitTo(box, x)).sort(larger);
+    const views = beside.map((q, i) => ({ ...o2, pad: q, part: Math.min(part, room(q, i)) })).filter((x) => x.part >= part * 0.9).map((x) => fitTo(box, x)).sort(larger);
     const most = roomy.filter((q) => H - q.t - q.b >= H * 0.6);
-    return [...views, ...most.map((q) => fitTo(box, { ...o, pad: q }))].find(free) ?? v;
+    return [...views, ...most.map((q) => fitTo(box, { ...o2, pad: q }))].find(free) ?? v;
+  }
+  /**
+   * The view to start with. A heading that the view buttons would hide, or that would lie outside the
+   * window, goes to another side of its names, and the picture may be larger then. Without room elsewhere
+   * the picture gets a little smaller instead; if that is too little, the heading is left out, because
+   * under the buttons it would only be in the way. Where little is missing for all names to be in sight,
+   * the outlines of groups get no room of their own, and then the headings.
+   */
+  _startView(whole, opened) {
+    const r = this._renderer, { W, H } = r.containerSize, head = this._headings, c = this._controls?.box(W, H) ?? { x0: W, y0: H, x1: W, y1: H };
+    const all = (v2) => v2.whole && !v2.covered, fit = (what, heads, tight) => this._fitFor(this._bounds(null, what), whole, opened, heads, tight);
+    const first = (whats, heads, tight) => {
+      for (const what of whats) {
+        const v2 = fit(what, heads, tight);
+        if (all(v2)) return v2;
+      }
+    };
+    const less = this._scene.groups.length ? ["bare"] : [];
+    if (head) r.captions = head.first;
+    this._box = this._bounds();
+    let v = fit();
+    if (!all(v)) {
+      const b = this._bounds(null, "names"), { scale: s, panX, panY } = v;
+      const clear = b.x0 * s + panX >= 0 && b.y0 * s + panY >= 0 && b.x1 * s + panX <= W && b.y1 * s + panY <= H && !this._covers(v, c);
+      const rest = [...less, ...head ? ["names"] : []];
+      v = clear ? { ...v, clear } : first(rest) ?? first(rest, void 0, true) ?? v;
+    }
+    if (!head) return v;
+    const seen = ({ scale, panX, panY }) => {
+      const world = (x0, y0, x1, y1) => ({ x: ((x0 + x1) / 2 - panX) / scale, y: ((y0 + y1) / 2 - panY) / scale, hw: (x1 - x0) / 2 / scale, hh: (y1 - y0) / 2 / scale, rr: 0 });
+      const buttons2 = world(c.x0, c.y0, c.x1, c.y1), window3 = world(0, 0, W, H), under2 = (h) => gapBetween({ ...h, rr: 0 }, buttons2) < 0;
+      return { buttons: buttons2, window: window3, under: under2, hidden: r.captions.filter((h) => under2(h) || Math.abs(h.x - window3.x) > window3.hw - h.hw || Math.abs(h.y - window3.y) > window3.hh - h.hh) };
+    };
+    const { buttons, window: window2, under, hidden } = seen(v);
+    if (!hidden.length) return v;
+    const moved = new Map(placeCaptions(
+      this._layoutResult.sectors.filter((s) => hidden.some((h) => h.family === s.family)),
+      this._targets,
+      this._shapes(),
+      { ...head, placed: r.captions.filter((h) => !hidden.includes(h)), window: window2, buttons }
+    ).map((h) => [h.family, h]));
+    if (hidden.some((h) => !moved.has(h.family))) {
+      const smaller = first(["all", ...less], head.first);
+      if (smaller) return smaller;
+    }
+    r.captions = r.captions.map((h) => hidden.includes(h) ? moved.get(h.family) ?? (under(h) ? null : h) : h).filter(Boolean);
+    this._box = this._bounds();
+    const next = fit();
+    return all(next) && (next.scale > v.scale || seen(v).hidden.length) && !seen(next).hidden.length ? next : v;
+  }
+  /** Where the first view shows every name, the words of areas are put where that view has room for them. */
+  _tellSight({ whole, clear, scale, panX, panY }) {
+    const r = this._renderer, { W, H } = r.containerSize, c = this._controls?.box(W, H), at = (p, pan) => Math.round((p - pan) / scale);
+    const world = (x0, y0, x1, y1) => ({ x0: at(x0, panX), y0: at(y0, panY), x1: at(x1, panX), y1: at(y1, panY) });
+    const sight = (whole || clear) && this._scene.groups.length ? { window: world(0, 0, W, H), buttons: c ? world(c.x0, c.y0, c.x1, c.y1) : null } : null;
+    if (JSON.stringify(sight) === JSON.stringify(r.sight)) return;
+    r.sight = sight;
+    r.invalidate();
   }
   _home({ whole = false, animate = true, force = false, opened = false } = {}) {
+    const aside = this._aside;
+    this._aside = null;
     this._box = this._bounds();
     if (!force && !this._fits()) {
       if (this._fitted) this._renderer.animateView({ scale: 1, panX: 0, panY: 0 }, animate && this._shown ? 340 : 0);
       if (this._fitted) {
         this._viewAuto = true;
         this._moved = false;
-      }
+      } else this._aside = aside;
       this._fitted = false;
       this._syncControls();
       return;
     }
-    if (!this._box) return;
-    const v = this._fitFor(this._box, whole, opened);
+    if (!this._box) {
+      this._viewAuto = true;
+      return;
+    }
+    const v = this._startView(whole, opened);
+    this._tellSight(v);
     this._fitted = this._fits();
     this._viewAuto = true;
     this._moved = false;
@@ -7353,6 +7706,7 @@ var MondoGraph = class {
   _frameView(mode) {
     const r = this._renderer;
     this._gap = null;
+    r.sight = null;
     if (mode === "home") {
       this._home();
       return;
@@ -7365,15 +7719,14 @@ var MondoGraph = class {
       const box = this._box = this._bounds(), at = this._sceneNodeById.has(mode.hold) ? this._targets.get(mode.hold) : null;
       if (!box || !at) return;
       const { W, H } = r.containerSize, { scale: s, panX, panY } = r.view, to = { scale: s, panX: panX - (at.x - mode.was.x) * s, panY: panY - (at.y - mode.was.y) * s };
-      const c = this._controls?.box(W, H), fresh = new Set(this._scene.nodes.filter((n2) => !mode.before.has(n2.id)).map((n2) => n2.id)), clear = (v) => !c || !this._covers(v, c, fresh);
+      const c = this._controls?.box(W, H), fresh = new Set(this._scene.nodes.filter((n2) => !mode.before.has(n2.id)).map((n2) => n2.id)), clear = (v2) => !c || !this._covers(v2, c, fresh);
       const seen = box.x0 * s + to.panX >= 0 && box.x1 * s + to.panX <= W && box.y0 * s + to.panY >= 0 && box.y1 * s + to.panY <= H && clear(to);
-      if (!seen && this._viewAuto && this._allShown && this._fits()) {
-        const v = this._fitFor(box, false, true);
-        if (v.whole && clear(v)) {
-          this._home({ opened: true });
-          return;
-        }
+      const v = (this._viewAuto || this._aside?.auto) && this._allShown && this._fits() ? this._fitFor(box, false, true) : null, fits = !!v?.whole && clear(v);
+      if (!seen && this._viewAuto && fits) {
+        this._home({ opened: true });
+        return;
       }
+      if (this._aside) this._aside = fits ? { ...this._aside, opened: true } : null;
       this._shiftWorld(at.x - mode.was.x, at.y - mode.was.y);
       if (seen) return;
       this._viewAuto = false;
@@ -7456,6 +7809,7 @@ var MondoGraph = class {
     const r = this._renderer, { W, H } = r.containerSize;
     this._viewAuto = false;
     this._moved = true;
+    this._aside = null;
     if (this._fits() && this._box) v = this._keepOne(clampPan(v, this._box, W, H), W, H);
     if (ms) r.animateView(v, ms);
     else {
@@ -7494,9 +7848,9 @@ var MondoGraph = class {
     let widest = 0;
     for (let at = left.pop(); left.length; ) {
       let next = 0;
-      left.forEach((o, i) => {
-        o.d = Math.min(o.d, Math.max((Math.abs(o.x - at.x) - o.hw - at.hw) / w, (Math.abs(o.y - at.y) - o.hh - at.hh) / h));
-        if (o.d < left[next].d) next = i;
+      left.forEach((o2, i) => {
+        o2.d = Math.min(o2.d, Math.max((Math.abs(o2.x - at.x) - o2.hw - at.hw) / w, (Math.abs(o2.y - at.y) - o2.hh - at.hh) / h));
+        if (o2.d < left[next].d) next = i;
       });
       at = left[next];
       left[next] = left[left.length - 1];
@@ -7520,8 +7874,8 @@ var MondoGraph = class {
     return { W, H, scale: s, sel, nodes, clear: nodes[0]?.far === -1 && this._isClear(sel, W, H) };
   }
   /** Whether all of a node is in a window of this size, with no button on it. */
-  _isClear(id, W, H) {
-    const v = this._renderer.viewTarget, s = v.scale, k = this._shapes().get(id), p = this._targets.get(id), c = this._controls?.box(W, H);
+  _isClear(id, W, H, v = this._renderer.viewTarget) {
+    const s = v.scale, k = this._shapes().get(id), p = this._targets.get(id), c = this._controls?.box(W, H);
     const x = p.x * s + v.panX, y = (p.y + k.dy) * s + v.panY;
     return x - k.hw * s >= 0 && x + k.hw * s <= W && y - k.hh * s >= 0 && y + k.hh * s <= H && !(c && this._covers(v, c, /* @__PURE__ */ new Set([id])));
   }
@@ -7562,9 +7916,19 @@ var MondoGraph = class {
     this._shiftWorld(dx, dy);
     r.setView({ ...r.view, panX: r.view.panX + dx, panY: r.view.panY + dy });
     if (bar) {
+      const head = this._headings, along = (v2) => ({ scale: v2.scale, panX: v2.panX + dx - dx * v2.scale, panY: v2.panY + dy - dy * v2.scale });
       for (const [id, t] of this._targets) this._targets.set(id, { x: t.x, y: t.y + dy });
       for (const s of r.springNodes.values()) s.targetY += dy;
-      for (const c of r.captions) c.y += dy;
+      for (const c of /* @__PURE__ */ new Set([...r.captions, ...head?.first ?? []])) c.y += dy;
+      if (head) {
+        head.cy += dy;
+        head.H = H;
+      }
+      for (const q of [r.sight?.window, r.sight?.buttons]) if (q) {
+        q.y0 += dy;
+        q.y1 += dy;
+      }
+      if (this._aside) Object.assign(this._aside, { from: along(this._aside.from), to: along(this._aside.to) });
       for (const { box } of r.labelPlacement.values()) if (box) {
         box.y0 += dy;
         box.y1 += dy;
@@ -7633,9 +7997,26 @@ var MondoGraph = class {
       const sel = this._selectedEdgeId ? this._edgeById.get(this._selectedEdgeId) : null;
       if (sel) live.push(sel.from, sel.to);
       if (e.id === this._selectedEdgeId || live.includes(e.from) || live.includes(e.to)) return 1;
-      return typeof ef === "number" ? ef : 0.12;
+      return typeof ef !== "number" ? 0.12 : this._behindCards().has(e.id) ? Math.min(ef, 0.12) : ef;
     }
     return 1;
+  }
+  /** Straight lines between two others that run behind a third node: at more than a hint of a line, they would seem to begin or end there. */
+  _behindCards() {
+    if (this._behind) return this._behind;
+    const r = this._renderer, cards = [], lines = [];
+    for (const n2 of this._scene.nodes) {
+      const at = this._targets.get(n2.id);
+      if (at) {
+        const { hw, hh, rr } = r.lookOf(n2);
+        cards.push({ id: n2.id, hw, hh, rr, x: at.x, y: at.y });
+      }
+    }
+    for (const e of this._scene.edges) {
+      const a = this._targets.get(e.from), b = this._targets.get(e.to);
+      if (a && b && !r.routes?.has(e.id)) lines.push({ id: e.id, from: e.from, to: e.to, ax: a.x, ay: a.y, bx: b.x, by: b.y });
+    }
+    return this._behind = linesThrough(lines, cards);
   }
   /** What the links of a card say, in full: every share or charge. */
   _said(card) {
@@ -7683,7 +8064,6 @@ var MondoGraph = class {
     }
     return this._ways = way;
   }
-  /** A card that is listed a second time belongs to the owner it is listed with; anybody else to themselves. */
   /** In trees and ownership views: the links by which a card hangs on the next one towards the centre. */
   _reasonOf(id) {
     const way = this._layoutResult.nav === "spatial" ? this._waysHome().get(id) : null;
@@ -7692,6 +8072,7 @@ var MondoGraph = class {
     const edges = all?.length && all.every((e) => e.from === way.prev || e.to === way.prev) ? all : [this._edgeById.get(way.edge)];
     return { edge: edges[0], edges, anchor: this._sceneNodeById.get(way.prev) };
   }
+  /** A card that is listed a second time belongs to the owner it is listed with; anybody else to themselves. */
   _listedWith(id) {
     return (this._nodeById.has(id) ? null : this._sceneNodeById.get(id)?.by) ?? id;
   }
@@ -7736,8 +8117,8 @@ var MondoGraph = class {
     }
     const out = [...seen.values()];
     if (t0) {
-      const ang = (o) => {
-        const t = this._targets.get(o.id);
+      const ang = (o2) => {
+        const t = this._targets.get(o2.id);
         if (!t) return 0;
         let a = Math.atan2(t.y - t0.y, t.x - t0.x) + Math.PI / 2;
         if (a < 0) a += Math.PI * 2;
@@ -7868,11 +8249,11 @@ var MondoGraph = class {
     const at = { x, y, hw: 0, hh: 0, rr: 0 };
     let near = null, nearD = Infinity;
     for (let i = this._scene.nodes.length - 1; i >= 0; i--) {
-      const n2 = this._scene.nodes[i], o = r.nodeState.get(n2.id);
-      if (!o || o.opacity < 0.2) continue;
-      const pad = Math.max((touch ? 8 : 2) * k, (touch ? 22 : 11) * k - Math.min(o.hw, o.hh));
-      if (Math.abs(x - o.x) > o.hw + pad || Math.abs(y - o.y) > o.hh + pad || this._faded.has(n2.id)) continue;
-      const d = gapBetween(at, o);
+      const n2 = this._scene.nodes[i], o2 = r.nodeState.get(n2.id);
+      if (!o2 || o2.opacity < 0.2) continue;
+      const pad = Math.max((touch ? 8 : 2) * k, (touch ? 22 : 11) * k - Math.min(o2.hw, o2.hh));
+      if (Math.abs(x - o2.x) > o2.hw + pad || Math.abs(y - o2.y) > o2.hh + pad || this._faded.has(n2.id)) continue;
+      const d = gapBetween(at, o2);
       if (d <= (n2.type === "stub" ? (touch ? 9 : 3) * k : 0)) return { kind: "node", id: n2.id };
       if (d <= pad && d < nearD) {
         near = n2.id;
@@ -7909,9 +8290,9 @@ var MondoGraph = class {
     const pts = /* @__PURE__ */ new Map();
     let press = null, pinch = null, dragged = false, clicks = [], last = null, hints = 0;
     this._bound = [];
-    const on = (type, fn, o) => {
-      canvas.addEventListener(type, fn, o);
-      this._bound.push([type, fn, o]);
+    const on = (type, fn, o2) => {
+      canvas.addEventListener(type, fn, o2);
+      this._bound.push([type, fn, o2]);
     };
     const interact = (ms) => {
       r.interacting = true;
@@ -7964,7 +8345,9 @@ var MondoGraph = class {
       }
       if (press && e.buttons !== 0) {
         if (!dragged) {
-          if (Math.hypot(p.x - press.x, p.y - press.y) <= (this._isTouch ? DRAG_TOUCH : DRAG_MOUSE)) return;
+          const dx = Math.abs(p.x - press.x), dy = Math.abs(p.y - press.y);
+          if (Math.hypot(dx, dy) <= (this._isTouch ? DRAG_TOUCH : DRAG_MOUSE)) return;
+          if (this._isTouch && dy > dx && this._cooperative()) return;
           dragged = true;
           this._hover(null);
           canvas.style.cursor = "grabbing";
@@ -8100,7 +8483,7 @@ var MondoGraph = class {
       if (node.type === "stub" && !this._opts.renderTooltip && !this._nodeById.has(node.id)) {
         const s = this._strings, name = this._nodeById.get(node.of)?.label ?? "", card2 = this._layoutResult.cards?.get(node.id);
         const what = escapeHtml(!node.toggle ? s.more(node.count, "") : node.open ? s.hide(name) : s[node.toggle](node.count, name));
-        this._tooltip.showHTML(card2?.face ? `${defaultTooltip(card2.face, this._said(card2))}<div class="mg-dim">${what}</div>` : what, x, y);
+        this._tooltip.showHTML(card2?.face ? `${defaultTooltip(card2.face, this._said(card2), this._strings)}<div class="mg-dim">${what}</div>` : what, x, y);
         return;
       }
       const look = r.lookOf(node), card = this._layoutResult.cards?.get(node.id);
@@ -8118,7 +8501,7 @@ var MondoGraph = class {
   }
   _unbindEvents() {
     this._dead = true;
-    for (const [type, fn, o] of this._bound) this._renderer.canvas.removeEventListener(type, fn, o);
+    for (const [type, fn, o2] of this._bound) this._renderer.canvas.removeEventListener(type, fn, o2);
   }
 };
 function percentFormat(locale) {

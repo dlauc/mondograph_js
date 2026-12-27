@@ -144,15 +144,29 @@ the page, so leave them out on the server if nobody may see them.
 ## Data
 
 ```ts
-node  = { id, label?, type?, lang?, gender?, popularity?, importance?, ipa?,
-          family?, ring?, score?, period?, chips?: Chip[],
+node  = { id, label?, type?, lang?, langLabel?, reading?, gender?,
+          popularity?, importance?, ipa?, family?, ring?, score?,
+          period?, chips?: Chip[],
           birth?, death?, years?, sub?, note?, order? }            // cards
 edge  = { id?, from, to, family?, type?, provenance?, status?, certainty?,
           directed?, label?, assertionId?, score?, weight?,        // src/dst/predicate accepted too
           share?, year?, date?, order? }                           // ownership, marriages
-chip  = { id, label, assertionId?, status? }
+chip  = { id, label, lang?, assertionId?, status? }
 group = { id, members: string[], label?, color?, padding? }
 ```
+
+`lang` is the code of a language (`hr`, `hrv`, `sr-Latn`), or a list of them,
+the main one first. A name says it in words, in the language of `locale`:
+"Croatian +2" on a card, all of them in the middle, in the tooltip and to a
+screen reader. The words are the browser's. For an old language it may have none,
+and then the code stays. With
+`strings: { language: (code) => (code === 'grc' ? 'Ancient Greek' : '') }` you give
+the word, and the others still come from the browser. `langLabel` replaces it for
+one name ("West African"). In scenes of more than 400 names a disc has room for the
+code only.
+
+`reading` is the name in Latin letters and stands under it: "Hiroshi" under 寛. On
+the cards of `family` and `ownership` it is in the tooltip.
 
 A group is an area behind its members. Nodes that are not members stay outside
 it: the area bends round them, leaves a clearing, or comes in several parts.
@@ -175,7 +189,7 @@ Links between names are styled by **family** (colour) × **provenance** × **sta
 | certainty | `uncertain` | "?" at the midpoint |
 | directed | `true` | arrow from → to |
 
-`edge.label` is drawn on hover, selection and keyboard focus.
+`edge.label` is drawn on hover, selection and keyboard focus, in front of the names.
 
 Chips are pills under a node. At most `maxChips` are shown, and the rest fold
 into a `+k` chip. Each chip is hit-testable and carries its `assertionId`
@@ -188,7 +202,10 @@ full name stays in the tooltip and the DOM mirror.
 
 `edgeFocus: true` (or an alpha, default 0.12) draws only the centre's edges,
 and those of the hovered or keyboard-focused node and the selected edge, at
-full strength; every other edge stays faint until its node is in hand.
+full strength; every other edge stays faint until its node is in hand. An edge
+that runs behind the card of somebody else has 0.12 at most, so it does not seem
+to begin or end there. Whatever is in hand is drawn in front of the other edges,
+and behind the names it runs into.
 
 ## Layouts
 
@@ -203,7 +220,8 @@ library is random: the same data gives the same picture.
   `maxPerSector`, the lowest-priority nodes collapse into a stub
   `{ id: 'more:<family>', type: 'stub', count, members }`. Clicking the stub
   calls `onStubSelect(stub)`; by default it runs `expandStub(id, 20)`.
-  `sectorLabels` writes the names of the sectors into the picture.
+  `sectorLabels` writes the names of the sectors into the picture, in two short
+  lines where the window is under 560 px wide.
 - **`layered`**: Sugiyama-lite for DAGs of up to about 100 nodes. It does
   longest-path layering on directed edges (`from` above `to`) and barycentre
   ordering sweeps. Back-edges of cycles become undirected and are drawn
@@ -255,8 +273,11 @@ sight, and a view the reader has moved keeps its zoom.
 
 A click on a node puts it in the middle. With `nodeClick: 'select'` it only
 marks the node, and a double click puts it in the middle. That suits pages with a
-details panel: `reveal(id, { bottom: 280 })` keeps the node clear of the panel,
-and `wayToCenter(id)` tells how it is connected to the middle.
+details panel: `reveal(id, { bottom: 280 })` keeps the node clear of the panel, and
+`wayToCenter(id)` tells how a node is connected to the middle. Once the panel is
+closed, `reveal(null)` goes back to the starting view, with whatever has come since,
+or to the reader's own view if they had moved the picture before, unless the node
+would be cut there or under the buttons. If they have moved it since, it stays.
 
 ## Themes
 
@@ -271,7 +292,8 @@ One set of shapes, three looks, each for light and dark:
 The library loads no fonts; it uses the first one of the theme's list that the
 page has. `colorScheme` is `'light'` (default), `'dark'` or `'auto'`;
 `setColorScheme()` switches. `mondonomo` (dark) and `editorialLight` from 0.2
-are still there.
+are still there. An object changes single values of a theme, and `base` says of
+which one: `theme: { base: 'names', background: '#ffffff' }`.
 
 Hues are checked for colour-vision deficiency, text for a contrast of 4.5 : 1,
 and nothing is told by colour alone: cards carry an icon, and people a square
@@ -308,6 +330,7 @@ Call `graph.refreshTheme()` after the page changed them.
 | `setShowSuppressed(bool)` | show suppressed edges and chips |
 | `fitView({whole?})`, `resetView()` | the starting view, or everything |
 | `reveal(id \| ids, {left, top, right, bottom})` | bring nodes into view, clear of the buttons and of what covers the edges |
+| `reveal(null)` | nothing covers the graph any more: back to the starting view, or to the reader's own |
 | `panBy(dx, dy)`, `zoomTo(scale, x?, y?)`, `view` | move the view |
 | `positionOf(id)`, `toScreen(x, y)` | layout position; layout → pixels |
 | `toggleFullscreen()`, `isFullscreen` | full screen (also on iPhone) |
@@ -324,7 +347,7 @@ Callbacks: `onSelect(node)`, `onCenterChange(id, {reason, canGoBack})`,
 
 `locale` sets the language of the buttons, hints and screen-reader texts, and
 the number format: `'en'` (default) or `'hr'`. `strings` overrides single texts
-or adds a language; `LOCALES.en` lists them all.
+or adds a language; `LOCALES.en` lists them all but `language`.
 
 ## Accessibility
 
@@ -349,8 +372,12 @@ Announcements go to an `aria-live="polite"` region ("Ana Kos, 1901–1979,
 partner of Ivo Kos"). In trees and ownership views every card says why it is
 there, wherever the reader comes from ("Ana Kos, holds 1/4 of 1204/3").
 `describeNode(node, {edge, anchor, index, total})` and `describeEdge(edge)`
-change what is said. With `prefers-reduced-motion`, nodes
-jump straight to their places. Buttons are 44 px on touch screens.
+change what is said. Without them, the label of an edge is read from its `from`
+to its `to` ("Rade short for Radovan"), unless it is `directed: false`. In all
+these texts, yours too, a name whose `lang` is known is marked with it, so a
+screen reader can say "Radovan" in Croatian and the rest in the language of the
+page. With `prefers-reduced-motion`, nodes jump straight to their places. Buttons
+are 44 px on touch screens.
 
 A canvas is still a picture. For long or official data, offer a list next to
 it; the three demos do.
@@ -372,6 +399,26 @@ drawn solid, and lines are hairlines on a device that falls behind. Below zoom
 npm i -D playwright
 node examples/bench/run.mjs          # phone profile (CPU ×4) + desktop
 ```
+
+## Moving from 0.3
+
+Existing code runs unchanged; some things look different:
+
+| new in 0.4 | to keep 0.3 |
+|---|---|
+| languages in words: "Croatian" for `hrv` | `strings: { language: (code) => code.toUpperCase() }` |
+| `sectorLabels` in windows under 560 px too | `sectorLabels: (f) => (el.offsetWidth < 560 ? '' : names[f])`, and for screen readers `describeNode: (n, ctx) => defaultDescribeNode(n, { ...ctx, familyLabel: names[n.family] })` |
+| an idea (`concept`) has the colour of "same meaning" (`F4`) | `theme: { base: 'names', nodeTypes: { concept: { stroke: '#946800' } } }`, `'#c08d12'` in the dark |
+| to a screen reader, an edge is said in its own direction: "Rade short for Radovan" | `describeEdge` |
+
+Where the view buttons would cover a name or a heading at the start, the picture
+moves aside or gets a little smaller. In a wide window, too, a heading may stand
+beside its names now. The second line on a name is lighter. What is in hand
+(`trace`, `edgeFocus`, a chosen edge) passes behind the names it runs into, and a
+line behind the card of somebody else has 0.12 at most, also where `edgeFocus` is a
+higher number.
+
+`lang` may be a list now. In TypeScript, `[node.lang].flat()[0]` is the main one.
 
 ## Moving from 0.2
 

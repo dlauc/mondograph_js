@@ -14,13 +14,15 @@ const halves = (id) => [...new Set(kin.parentsOf(id).flatMap((p) => kin.families
 /** Without accents, for a search from any keyboard. */
 const plain = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 
-const details = detailsPanel($('#panel'), { graph: () => graph, onClose: () => graph.selectNode(null) });
+/** Nobody is chosen: the picture, which had made room for the details, goes back. */
+const away = () => { details.hide(); graph.reveal(null); };
+const details = detailsPanel($('#panel'), { graph: () => graph, onClose: () => { graph.selectNode(null); away(); } });
 const graph = window.graph = new MondoGraph({
   container: '#graph', theme: 'genealogy', colorScheme: scheme(), layout: 'family',
   nodeClick: 'select', controls: { back: true },
   ariaLabel: 'Family tree', drawerId: 'panel',
   onFullscreenChange: (on) => details.fullscreen(on),
-  onSelect: (p) => (p ? showPerson(p) : details.hide()),
+  onSelect: (p) => (p ? showPerson(p) : away()),
 });
 
 /** What a person is to the one in the middle, from the way between them: "granddaughter". */

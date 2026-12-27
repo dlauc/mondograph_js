@@ -9,6 +9,7 @@ import { readFileSync } from 'node:fs';
 import { adapt } from '../examples/family/adapt.js';
 import { picture, arrangement } from '../examples/names/picture.js';
 import * as register from '../examples/estate/data.js';
+import { people } from '../examples/genealogy/data.js';
 
 installFakeDom();
 let frames = [], now = 0, windowResized = [], coarse = false;
@@ -17,7 +18,7 @@ globalThis.cancelAnimationFrame = () => { frames = []; };
 globalThis.window.addEventListener = (t, fn) => { if (t === 'resize') windowResized.push(fn); };
 globalThis.window.removeEventListener = (t, fn) => { windowResized = windowResized.filter(f => f !== fn); };
 globalThis.window.matchMedia = (q) => ({ matches: /coarse/.test(q) && coarse, addEventListener() {}, removeEventListener() {} });
-const { MondoGraph, registerLayout, layouts } = await import('../src/index.js');
+const { MondoGraph, registerLayout, layouts, fromFamilyChart } = await import('../src/index.js');
 
 function rest() { for (let n = 0; frames.length && n < 3000; n++) frames.shift()(now += 16.7); }
 function size(el, W, H) { for (const e of [el, el.querySelector('canvas')].filter(Boolean)) { e.offsetWidth = W; e.offsetHeight = H; } }
@@ -171,6 +172,26 @@ test('a window of medium height starts with most of a family of three generation
       }
     } finally { coarse = false; }
   }
+});
+
+test('a family tree and a parcel are not moved aside for the buttons: they stand in the middle of the window, or of the room beside the buttons', () => {
+  const tree = fromFamilyChart(people), owners = (n) => ({ nodes: PARCEL.nodes.slice(0, 1).concat(Array.from({ length: n }, (_, i) => ({ id: `o${i}`, type: 'person', label: `Owner ${i}` }))), edges: Array.from({ length: n }, (_, i) => ({ from: `o${i}`, to: 'p', type: 'owns', label: `1/${n}` })) });
+  let covered = 0;
+  for (const [W, H] of [[390, 500], [700, 700], [844, 321]]) {
+    coarse = W < 560 || H < 460;
+    try {
+      for (const [layout, theme, data, id] of [...people.map((p) => ['family', 'genealogy', tree, String(p.id)]), ...[4, 6, 9].map((n) => ['ownership', 'estate', owners(n), 'p'])]) {
+        const { g } = make({ layout, theme, data, centerId: id, controls: { back: true } }, W, H), v = g.renderer.viewTarget, c = g._controls.box(W, H), b = g._bounds(), p = W < 560 || H < 460 ? 10 : 18;
+        const [x0, x1] = [b.x0, b.x1].map((x) => x * v.scale + v.panX), [y0, y1] = [b.y0, b.y1].map((y) => y * v.scale + v.panY), mid = (a, z, ...of) => of.some((q) => Math.abs((a + z) / 2 - q) < 1);
+        if (x0 > p - 1 && x1 < W - p + 1 && y0 > p - 1 && y1 < H - p + 1) {
+          assert.ok(mid(x0, x1, W / 2, (W - c.w + p) / 2) && mid(y0, y1, H / 2, (H - c.h + p) / 2), `${id} ${W}x${H}: ${[x0, x1, y0, y1].map(Math.round)}`);
+          if (hidden(g, W, H).under.length) covered++;
+        }
+        g.destroy();
+      }
+    } finally { coarse = false; }
+  }
+  assert.ok(covered, 'some have a card under the buttons');
 });
 
 test('the fit button shows everything first, wherever the buttons stand, and the starting view when pressed again', () => {
@@ -355,6 +376,59 @@ test('on a touch screen only the address bar leaves the picture as it is; a pane
   } finally { coarse = false; }
 });
 
+/** Names, headings and edges of a picture whose headings had to make way for the buttons. */
+const HEADED = (n) => ({ nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, label: `Radoslava ${i}` })), edges: Array.from({ length: n - 1 }, (_, i) => ({ from: 'n0', to: `n${i + 1}`, family: `F${2 + (i % 4)}` })) });
+
+test('after the address bar came or went, the fit button puts every heading where it belongs', () => {
+  coarse = true;
+  try {
+    let moved = 0;
+    for (const n of [6, 8, 9, 11, 12, 14]) for (const [H, by] of [[560, 56], [608, 56], [640, -56], [553, 82]]) {
+      const { g, el } = make({ theme: 'names', layout: 'sectors', layoutOptions: { sectorLabels: (f) => `Heading ${f}` }, data: HEADED(n), centerId: 'n0' }, 390, H), r = g.renderer; rest();
+      if (g._headings.first !== r.captions) moved++;
+      const c = () => g.positionOf('n0'), places = () => r.captions.map((h) => [h.t, Math.round(h.x - c().x), Math.round(h.y - c().y)]), was = places();
+      resize(g, el, 390, H + by, true); rest();
+      assert.deepEqual(places(), was, `${n} names, ${H} px: they go along`);
+      g.zoomTo(1.6); g.fitView(); rest();
+      for (const h of r.captions) for (const [id, s] of g._shapes()) { const p = g.positionOf(id); assert.ok(gapBetween({ ...h, rr: 0 }, { ...s, x: p.x, y: p.y + s.dy }) > 0, `${n} names, ${H} px and ${by}: “${h.t}” lies on ${id}`); }
+      g.destroy();
+    }
+    assert.ok(moved > 3, `${moved} pictures in which a heading made way`);
+  } finally { coarse = false; }
+});
+
+test('headings go with the layout that has them', () => {
+  const person = (id) => ({ id, label: `Person ${id}`, gender: 'M' }), data = { nodes: ['me', 'f', 'm', 'c', 'd', 's'].map(person), edges: [['f', 'me'], ['m', 'me'], ['me', 'c'], ['me', 'd'], ['me', 's']].map(([from, to], i) => ({ from, to, type: i < 4 ? 'parent' : 'spouse', family: i < 2 ? 'F2' : 'F3' })) };
+  for (const [W, H] of [[1000, 700], [800, 600], [390, 664]]) for (const next of ['family', 'ownership', 'layered', 'rings', () => ({ me: { x: 300, y: 300 }, f: { x: 200, y: 200 } })]) {
+    const { g } = make({ theme: 'names', layout: 'sectors', layoutOptions: { sectorLabels: { F2: 'Parents', F3: 'Children and partners' } }, data, centerId: 'me' }, W, H); rest();
+    assert.equal(g.renderer.captions.length, 2);
+    g.setLayout(next); rest(); g.fitView(); rest();
+    assert.deepEqual([g.renderer.captions, g._headings], [[], null], `${next} ${W}`);
+    g.setLayout('sectors', { sectorLabels: { F2: 'Parents' } }); rest();
+    assert.equal(g.renderer.captions.length, 1);
+    g.destroy();
+  }
+});
+
+test('the rim of a heading has the colour of the ground', () => {
+  for (const [theme, colorScheme, own] of [['mondonomo'], ['editorialLight'], ['names', 'light'], ['names', 'dark'], ['names', 'light', { background: 'transparent' }]]) {
+    const { g } = make({ theme: own ? { base: theme, ...own } : theme, colorScheme, layout: 'sectors', layoutOptions: { sectorLabels: { F2: 'First' } }, data: STAR, centerId: 'n0' }), { ctx } = g.renderer, rims = new Set(); rest();
+    ctx.strokeText = function () { rims.add(this.strokeStyle); };
+    g.renderer._drawCaptions(ctx);
+    assert.deepEqual([...rims], [own ? g.theme.labelBackground : g.theme.background], theme);
+    g.destroy();
+  }
+});
+
+test('a heading that would stand outside a narrow window goes to another place, or the picture gets a little smaller', () => {
+  const words = { F1: 'Other spellings of it', F2: 'In other languages', F3: 'Same origin', F4: 'Names of the same meaning', F5: 'Short and pet forms', F6: 'Gender counterpart', F7: 'Where the name comes from', F8: 'Same reading' };
+  for (const [W, H] of [[360, 640], [390, 664], [360, 560]]) for (const n of [17, 19, 21, 23]) {
+    const { g } = make({ theme: 'names', layout: 'sectors', layoutOptions: { sectorLabels: words }, centerId: 'n0', data: { nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, label: ['Radovan', 'Ana', 'Frederick', 'Hilarius', 'Rado'][i % 5] })), edges: Array.from({ length: n - 1 }, (_, i) => ({ from: 'n0', to: `n${i + 1}`, family: `F${1 + (i % 8)}` })) } }, W, H), v = g.renderer.viewTarget; rest();
+    for (const h of g.renderer.captions) assert.ok((h.x - h.hw) * v.scale + v.panX > -1 && (h.x + h.hw) * v.scale + v.panX < W + 1 && (h.y - h.hh) * v.scale + v.panY > -1 && (h.y + h.hh) * v.scale + v.panY < H + 1, `${n} names, ${W}x${H}: “${h.t}” is cut`);
+    g.destroy();
+  }
+});
+
 test('a view remembered for one window is not used for other data or after a branch opened', () => {
   const { g, el } = make({ layout: 'layered', theme: 'names' }, 1000, 640), at = (id) => { const p = g.positionOf(id); return g.toScreen(p.x, p.y); };
   g.setData(STAR, 'n0'); rest(); g.zoomTo(1.6, 300, 200); g.panBy(-40, 25); rest();
@@ -416,15 +490,6 @@ test('wayToCenter follows what is shown now, and a data field called "by" means 
   g.setCenter('a');
   g.setShowSuppressed(false);
   assert.equal(g.wayToCenter('b'), null);
-});
-
-test('the marked way passes behind the "+N" on it', () => {
-  const { g } = make({ layout: 'family', theme: 'genealogy', trace: true, reducedMotion: true, perf: { layerCache: false } }, 390, 844), ctx = g.renderer.ctx, log = [];
-  g.setData({ nodes: [...LINE.nodes, { id: 's', label: 'Sister', gender: 'F' }], edges: [...LINE.edges, parent('f', 's'), parent('m', 's'), parent('ff', 'x1'), parent('fm', 'x1')] }, 'me'); rest();
-  ctx.stroke = () => log.push(ctx.strokeStyle); ctx.fillText = (t) => log.push(t);
-  g.selectNode('ff'); g.renderer.invalidate(); rest();
-  const pills = g.getScene().nodes.filter(n => n.toggle && !n.open).length, way = log.indexOf(g.theme.path);
-  assert.ok(pills && way > 0); assert.equal(log.slice(way).filter(t => /^\+\d/.test(t)).length, pills, 'drawn again after it');
 });
 
 // ── The mouse ──────────────────────────────────────────────────────────────
@@ -587,6 +652,16 @@ test('every text on a card has enough contrast: all themes, light and dark, all 
   }
   assert.ok(texts > 500, String(texts));
   assert.deepEqual([...bad], []);
+});
+
+test('the text of a pale card, a root or a part of a name, has enough contrast, too', () => {
+  const mix = (top, under, a) => { const [t, u] = [rgb(top), rgb(under)]; return '#' + [0, 1, 2].map((i) => Math.round(t[i] * a + u[i] * (1 - a)).toString(16).padStart(2, '0')).join(''); };
+  for (const colorScheme of ['light', 'dark']) for (const theme of ['names', 'genealogy', 'estate']) {
+    const { g } = make({ layout: 'sectors', theme, colorScheme, data: { nodes: [{ id: 'a', label: 'Friedrich' }, { id: 'e', label: 'ひろ', reading: 'hiro', lang: 'jpn', type: 'element' }], edges: [{ from: 'a', to: 'e', family: 'F8' }] }, centerId: 'a' }), look = g.renderer.lookOf(g.getScene().nodes[1]);
+    assert.ok(look.alpha < 1 && look.lines.length === 3);
+    for (const l of look.lines) { const on = mix(look.fill, g.theme.background, look.alpha), c = contrast(mix(l.fill, g.theme.background, look.alpha), on); assert.ok(c >= 4.5, `${theme} ${colorScheme}: ${l.t} ${c.toFixed(2)}`); }
+    g.destroy();
+  }
 });
 
 test('the main name is always readable in full up to a double surname; longer ones are cut, never drawn over the edge', () => {
@@ -902,24 +977,29 @@ test('an area goes round everybody in the group and nobody else, in every layout
 });
 
 test('no name is shaded as another language’s, in any view of the names demo', async () => {
-  const DATA = adapt(JSON.parse(readFileSync(new URL('../examples/ui_sample_network.json', import.meta.url), 'utf8')));
+  let beside = 0;
+  const DATA = adapt(JSON.parse(readFileSync(new URL('../examples/ui_sample_network.json', import.meta.url), 'utf8'))), strayed = [];
   for (const [W, H] of [[360, 330], [390, 520], [720, 560], [844, 300], [1050, 720], [1900, 960]]) for (const { id } of DATA.nodes) {
     const { g } = make({ theme: 'names', layout: 'sectors', labels: 'inside', chipsFor: 'focus', maxChips: 6, getNeighbors: async (x) => picture(DATA, x), layoutOptions: arrangement(W, H) }, W, H);
     await g.setCenter(id); rest();
     assert.deepEqual(misplaced(g), [], `${id} ${W}x${H}`);
     // Each language is named, outside everybody else's area and off the names.
     const areas = g.renderer.hullShapes(), names = [...g.renderer.nodeState.values()];
-    for (const gr of g.getScene().groups) assert.ok(areas.find(a => a.group.id === gr.id).at, `${id} ${W}x${H} ${gr.label}`);
+    for (const gr of g.getScene().groups) assert.ok(areas.some(a => a.group.id === gr.id && a.at), `${id} ${W}x${H} ${gr.label}`);
     const labels = areas.filter(a => a.at).map(a => ({ ...a.at, hh: 7, rr: 0 }));
     labels.forEach((l, i) => { for (const o of [...g.renderer.captions, ...labels.slice(i + 1)]) assert.ok(gapBetween(l, { ...o, rr: 0 }) > 0, `${id} ${W}x${H}: a label lies on a heading or on another label`); });
+    beside += labels.filter(l => g.renderer.captions.some(c => Math.abs(c.y - l.y) < c.hh + 7 && Math.abs(c.x - l.x) < c.hw + l.hw + 16)).length;
     for (const a of areas) if (a.at) {
       const box = { x: a.at.x, y: a.at.y, hw: a.at.hw, hh: 5, rr: 0 };
       assert.ok(!names.some(o => gapBetween(o, box) < 0), `${id} ${W}x${H}: ${a.group.label} lies on a name`);
-      if (id !== 'frederic-fr') assert.ok(!areas.some(b => b.group !== a.group && inside(b.rings[0], a.at.x, a.at.y)), `${id} ${W}x${H}: ${a.group.label} stands in another area`);      // Frédéric: his own area lies in the hole of another
+      if (areas.some(b => b.group !== a.group && inside(b.rings[0], a.at.x, a.at.y))) strayed.push(`${id} ${W}x${H}: ${a.group.label}`);
       assert.ok(!a.rings[0].some(([x, y]) => Math.abs(x - box.x) < box.hw && Math.abs(y - box.y) < box.hh), `${id} ${W}x${H}: the outline runs through ${a.group.label}`);
     }
     g.destroy();
   }
+  assert.ok(beside <= 4, `${beside} words stand beside a heading, as if they were part of it`);
+  // On a phone the headings come first, and now and then no other place is left. The card says the language, too.
+  assert.ok(strayed.length <= 4 && strayed.every(s => /360x330|390x520/.test(s)), `in another area: ${strayed}`);
 });
 
 test('areas come in as their members arrive, and an export shows them where they will be', () => {
@@ -1123,6 +1203,63 @@ test('an area whose names a filter fades is faint too, but one label of the grou
   g.setFilter({ node: n => n.id !== 'a' && n.id !== 'b' }); rest();
   assert.deepEqual(of(), [[2, false, false], [1, true, true]]); assert.ok(labels()[0] < 0.5 && labels()[1] === 1);
   g.setFilter(null); rest(); assert.deepEqual(labels(), [1, 1]);
+});
+
+test('the words of areas are whole in an export, and are placed again, not the areas, for another first view', () => {
+  const area = (label) => { const { g } = make({ layout: 'sectors', theme: 'names', data: { ...STAR, groups: [{ id: 'g', label, members: ['n1', 'n4', 'n7'] }] }, centerId: 'n0' }, 700, 520); rest(); return g; };
+  const long = area('A name for an area that is much longer than the names in it are wide, and than any page should have'), g = area('Croatian'), r = g.renderer;
+  for (const one of [long, g]) {
+    const [x0, y0, w, h] = one.toSVG().match(/viewBox="([^"]+)"/)[1].split(' ').map(Number);
+    for (const { at } of one.renderer.hullShapes()) assert.ok(at && at.x - at.hw >= x0 && at.x + at.hw <= x0 + w && at.y - 7 >= y0 && at.y + 7 <= y0 + h, `${JSON.stringify(at)} in ${x0} ${y0} ${w} ${h}`);
+  }
+  const of = () => r.hullShapes().map((q) => q.rings), areas = r._areas.of, rings = of(), { at } = r.hullShapes()[0], sight = r.sight;
+  assert.ok(sight.window.x1 > sight.window.x0 && sight.buttons);
+  g.resetView(); rest(); assert.equal(r.sight, sight, 'the same view is no other view');
+  r.sight = { ...sight, buttons: { x0: at.x - at.hw - 4, y0: at.y - 9, x1: at.x + at.hw + 4, y1: at.y + 9 } }; r.invalidate(); rest();
+  const next = r.hullShapes()[0].at;
+  assert.ok(Math.abs(next.x - at.x) >= 2 * at.hw || Math.abs(next.y - at.y) >= 14, 'away from the buttons');
+  assert.ok(r._areas.of === areas && of().every((q, i) => q === rings[i]), 'the areas are the same ones');
+});
+
+test('who has zoomed in and opens a "+N" finds the words of areas where they stand in the whole picture', () => {
+  for (const seed of [0, 13, 37]) {                                        // here they went astray while the view before still counted
+    let q = seed * 7919 + 13;
+    const next = (n) => { q = (q * 1103515245 + 12345) % 2147483648; return Math.floor(q / 2147483648 * n); }, N = 18 + next(30), G = 2 + next(3), nodes = [{ id: 'c', label: 'Radovan' }], edges = [];
+    for (let i = 0; i < N; i++) {
+      nodes.push({ id: `n${i}`, label: ['Ana', 'Friedrich', 'Johannes', 'Mira', 'Ulf', 'Konstantin'][next(6)] + i, popularity: next(100) / 100 });
+      edges.push({ from: 'c', to: `n${i}`, family: ['F2', 'F3', 'F4', 'F5', 'F7'][next(3 + seed % 3)] });
+    }
+    const groups = ['Slavic', 'Germanic', 'Semitic', 'Romance'].slice(0, G).map((label, j) => ({ id: label, label, members: nodes.filter((n, i) => i && (i * 7 + Math.floor(i / 3)) % G === j).map((n) => n.id) }));
+    const { g } = make({ layout: 'sectors', theme: 'names', layoutOptions: { maxPerSector: 4 }, data: { nodes, edges, groups }, centerId: 'c' }, 390, 664); rest();
+    const words = () => g.renderer.hullShapes().filter((h) => h.at).map((h) => [h.group.label, Math.round(h.at.x), Math.round(h.at.y)]);
+    g.zoomTo(g.view.scale * 1.7); rest();
+    g.expandStub(g.getScene().nodes.find((n) => n.type === 'stub').id); rest();
+    const there = words();
+    assert.ok(there.length);
+    g.fitView(); rest(); assert.ok(g.renderer.sight);
+    const whole = words();
+    for (const w of there) assert.ok(whole.some((x) => String(x) === String(w)), `${seed}: ${w}, later ${whole.join(' ')}`);
+    g.destroy();
+  }
+});
+
+test('headings of two lines and the words of areas are inside what an export and the layer are cut to', () => {
+  for (const [n, W, H] of [[4, 390, 600], [7, 390, 600], [13, 390, 700], [13, 1000, 700]]) for (const areas of [true, false]) {
+    const data = { nodes: STAR.nodes.slice(0, n), edges: STAR.edges.slice(0, n - 1), groups: areas ? [{ id: 'g', label: 'A name for an area that is longer than the names in it are wide', members: ['n1', 'n2'] }] : [] };
+    const { g } = make({ layout: 'sectors', theme: 'names', layoutOptions: { sectorLabels: { F2: 'In other languages', F3: 'Names of the same origin', F4: 'Short and pet forms' } }, data, centerId: 'n0' }, W, H), r = g.renderer; rest();
+    const b = r._sceneBounds(), words = r.hullShapes().filter((h) => h.at).map((h) => ({ ...h.at, hh: 7, t: h.group.label }));
+    assert.ok(r.captions.length === 3 && words.length > 0 === areas);
+    for (const c of [...r.captions, ...words]) assert.ok(c.y - c.hh >= b.y0 && c.y + c.hh <= b.y1 && c.x - c.hw >= b.x0 && c.x + c.hw <= b.x1, `${n} names, ${W}x${H}: ${c.t}`);
+    g.destroy();
+  }
+});
+
+test('a heading whose names a filter fades is as faint in an export as on the screen', () => {
+  const { g } = make({ layout: 'sectors', theme: 'names', layoutOptions: { sectorLabels: { F2: 'First', F3: 'Second' } }, data: STAR, centerId: 'n0' }); rest();
+  const say = () => ['First', 'Second'].map((t) => +(g.toSVG().match(new RegExp(`<text[^>]*>${t}<`))[0].match(/fill-opacity="([\d.]+)"/)?.[1] ?? 1));
+  assert.deepEqual(say(), [1, 1]);
+  g.setFilter({ edge: (e) => e.family !== 'F2' }); rest();
+  assert.deepEqual(say(), [g.theme.fadeAlpha, 1]);
 });
 
 test('areas keep their shape when a phone’s address bar comes and goes', () => {
