@@ -38,6 +38,9 @@ const turn = async (W, H) => {
 };
 const text = () => panel.children[1].innerHTML.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const picker = () => [...$('#other').innerHTML.matchAll(/value="([^"]+)"/g)].map((m) => m[1]), rows = () => [...$('#list').innerHTML.matchAll(/data-label="How">(.*?)<\/td>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+// The web font is on its way when the page starts and, as in Safari, nobody says when it is there.
+let arrive;
+document.fonts = { status: 'loading', ready: new Promise((ok) => { arrive = ok; }), addEventListener() {}, removeEventListener() {} };
 await import('../examples/names/main.js');
 await rest();
 
@@ -48,6 +51,15 @@ test('the page of Radovan: its meaning, a button for each relation in the pictur
   const g = window.graph, at = (e) => g.renderer.edgeAlpha(e) * (e.weight ?? 1), [own, outer] = [0, 1].map((k) => g.getScene().edges.filter((e) => +(e.from !== g.centerId && e.to !== g.centerId) === k));
   assert.ok(own.every((e) => at(e) === 1));
   assert.ok(outer.some((e) => at(e) === 0.45) && outer.some((e) => at(e) < 0.2) && outer.every((e) => at(e) <= 0.45), `${outer.map(at)}`);
+});
+
+test('the page: a web font that comes late moves the cards, and the lines behind them are looked for again', async () => {
+  const g = window.graph, outer = g.getScene().edges.filter((e) => e.from !== g.centerId && e.to !== g.centerId), strength = () => outer.map((e) => g.renderer.edgeAlpha(e) * (e.weight ?? 1)), right = strength();
+  await new Promise((ok) => setTimeout(ok, 250));                            // what the page does at the start is over
+  for (const e of outer) e.weight = undefined;
+  arrive();
+  await new Promise((ok) => setTimeout(ok, 250)); await rest();
+  assert.deepEqual(strength(), right);
 });
 
 test('the page: details of a name and of a line say each thing once', async () => {

@@ -140,6 +140,7 @@ new ResizeObserver(([{ contentRect: { width } }]) => {
   later();
 }).observe($('#graph'));
 // The web font may come after the first picture: the cards are of another size then, and other lines run behind them.
+document.fonts?.ready.then(later);
 for (const news of ['loading', 'loadingdone']) document.fonts?.addEventListener(news, () => document.fonts.ready.then(later));
 
 /** Buttons for the relations that are in the picture. They are its colour key, too. */
