@@ -48,7 +48,7 @@ const graph = new MondoGraph({
   layout: 'sectors',
   layoutOptions: {
     sectorOrder: ['F2', 'F3', 'F4', 'F7', 'F5', 'F6', 'F8'],
-    sectorLabels: { F2: 'Same name, other language', F3: 'Same origin' },
+    sectorLabels: { F2: 'In other languages', F3: 'Same origin' },
     maxPerSector: 12,
   },
   onEdgeSelect: (edge) => openDrawer(edge),          // edge.assertionId etc.

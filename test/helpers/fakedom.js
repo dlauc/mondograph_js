@@ -17,6 +17,10 @@ function fakeCtx() {
   return ctx;
 }
 
+/** The width of a text in Noto Sans, in ems, within some 3 %: with it, a picture in a test comes out as on the page. */
+const LETTERS = [[0.29, 'ijlłīǐ .,-ːˈʲɪ'], [0.4, 'frtIJɾɹ/ʔأا'], [0.5, 'szcçxɔɛɕدFSLZE'], [0.77, 'GHOUNQДحD'], [0.93, 'mwMWФæ']];
+export const inNoto = (text) => [...String(text)].reduce((w, c) => w + (/\p{M}/u.test(c) ? 0 : c >= '\u3000' ? 1 : LETTERS.find(([, s]) => s.includes(c))?.[0] ?? 0.61), 0);
+
 class FakeClassList {
   constructor(el) { this.el = el; }
   contains(c) { return (this.el.className || '').split(/\s+/).includes(c); }
@@ -34,10 +38,13 @@ export class FakeElement {
     this.className = '';
     this.classList = new FakeClassList(this);
     this.listeners = {};
-    this.textContent = '';
+    this._text = '';
     this.tabIndex = -1;
     if (tag === 'canvas') { this.width = 0; this.height = 0; this._ctx = fakeCtx(); }
   }
+  // As in a page: the text of all that is inside; setting it takes away what was there.
+  get textContent() { return this._text + this.children.map(c => c.textContent).join(''); }
+  set textContent(t) { for (const c of this.children) c.parentElement = null; this.children = []; this._text = String(t); }
   // As in a page, the canvas is as large as the element it fills.
   get offsetWidth() { return this._width ?? ((this.tagName === 'CANVAS' && this.parentElement?.offsetWidth) || 800); }
   set offsetWidth(v) { this._width = v; }

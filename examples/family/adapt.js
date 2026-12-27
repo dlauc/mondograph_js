@@ -1,36 +1,74 @@
 // Turn examples/ui_sample_network.json (edges as src, predicate, dst) into
-// mondograph data: predicates map to the families F1–F9, F1 (same name, other
-// script) becomes chips on the node instead of edges, and language families
-// become hulls.
-// The provenance / status / certainty values are illustrative only.
+// mondograph data: predicates map to the families F1–F9, F1 (the same name in
+// other letters) becomes chips on the node instead of edges, every link gets a
+// sentence, and language families become hulls.
 
 export const FAMILY_OF = {
-  'transliteration-of': 'F1',
+  'transliteration-of': 'F1', 'spelling-variant-of': 'F1',
   'interlingual-equivalent-of': 'F2', 'phonetic-loan-of': 'F2', 'language-form-of': 'F2', 'religious-name-of': 'F2',
   'cognate-of': 'F3',
   'translation-of': 'F4', 'meaning': 'F4',
   'hypocorism-of': 'F5', 'nickname-of': 'F5', 'contracted-from': 'F5', 'augmentative-of': 'F5',
   'masculine-of': 'F6', 'feminine-of': 'F6', 'opposite-gender-of': 'F6',
-  'variant-of': 'F7',
+  'same-reading-as': 'F7',
   'derived-from': 'F8', 'borrowed-from': 'F8', 'compound-of': 'F8', 'contains-element': 'F8', 'patronymic-of': 'F8',
   // not a relation between names
-  'named-after': null,
+  'borne-by': null,
 };
 
 export const FAMILY_LABEL = {
-  F1: 'Other spelling or script', F2: 'Same name, other language', F3: 'Same origin', F4: 'Same meaning',
-  F5: 'Short and pet forms', F6: 'Gender counterpart', F7: 'Variant', F8: 'Lineage', F9: 'Sounds alike',
+  F1: 'Other spelling or script', F2: 'In other languages', F3: 'Same origin', F4: 'Same meaning',
+  F5: 'Short and pet forms', F6: 'Gender counterpart', F7: 'Same reading', F8: 'Lineage', F9: 'Sounds alike',
 };
 
-const WORDING = {
-  'interlingual-equivalent-of': 'used as the same name as', 'phonetic-loan-of': 'borrowed by sound from',
-  'cognate-of': 'shares an origin with', 'translation-of': 'means the same as', 'meaning': 'means',
-  'hypocorism-of': 'short form of', 'nickname-of': 'nickname for', 'contracted-from': 'contracted from',
-  'augmentative-of': 'augmentative of', 'feminine-of': 'feminine of', 'masculine-of': 'masculine of',
-  'opposite-gender-of': 'gender counterpart of', 'variant-of': 'variant of', 'derived-from': 'derived from',
-  'borrowed-from': 'borrowed from', 'compound-of': 'built from', 'contains-element': 'contains', 'patronymic-of': 'patronymic of',
-  'religious-name-of': 'religious name of',
+// Languages: the names of today's come from the browser, those of the old ones from here, with a tag of their own for `lang`.
+const OLD = { 'sla-pro': ['Proto-Slavic', 'sla-x-proto'], 'gem-pro': ['Proto-Germanic', 'gem-x-proto'], goh: ['Old High German', 'goh'] };
+const known = new Intl.DisplayNames('en', { type: 'language' }), listed = new Intl.ListFormat('en-GB');
+const language = (code) => OLD[code]?.[0] ?? known.of(code);
+const tagOf = (code) => OLD[code]?.[1] ?? Intl.getCanonicalLocales(code)[0];
+
+const an = (word) => `${/^[AEIO]/.test(word) ? 'an' : 'a'} ${word}`;
+const tongue = (n) => listed.format(n.langs);
+const bare = (n) => ({ ...n, latin: undefined });                       // in its own letters only
+const writing = (n) => n.raw.attrs?.writing;                            // of a Japanese name: kanji, hiragana, katakana or romaji
+const old = (n) => [`${n.langs[0]}${n.raw.attrs?.kind === 'triliteral-root' ? ' root' : ''} `, n, ...(n.meaning ? [`, “${n.meaning}”`] : [])];
+
+/**
+ * What a link says: a name stands as its node, the rest is text. Each sentence names a language,
+ * for "Радован is a form of Radovan" says little, and "Radovan is a form of Radovan" nothing.
+ * The third argument is the `attrs` of the link: `kind` of form, `one_of_several` in that language,
+ * what the two names `shares`, `others` when a short form belongs to other names as well, and
+ * `among` which names a word has a meaning.
+ */
+const SENTENCE = {
+  'transliteration-of': (a, b) => [a, ` is ${tongue(b)} `, bare(b), a.script === 'Latn' ? ' in Latin letters' : ' in other letters'],
+  'spelling-variant-of': (a, b) => [a, ` is another ${tongue(a)} spelling of `, b],
+  'interlingual-equivalent-of': (a, b, { kind = 'form', one_of_several: several }) => [a, ` is ${kind === 'form' && !a.region && !several ? `the ${tongue(a)}` : an(tongue(a))} ${kind} of `, b],
+  'religious-name-of': (a, b) => [a, ` is ${an(tongue(a))} religious name of `, b],
+  'cognate-of': (a, b, { shares }) => [a, ` is ${an(tongue(a))} name ${shares === 'first character' ? 'that begins with the character of' : 'from the same root as'} `, b],
+  'translation-of': (a, b, { shares }) => [a, ` is ${an(tongue(a))} name that ${shares ? `shares only the meaning “${shares}” with` : 'means much the same as'} `, b],
+  'meaning': (a, b, { among }) => [`${among ? `In ${among}, ` : ''}${tongue(a)} `, a, ' carries the idea of ', b],
+  'hypocorism-of': (a, b, { kind = 'short or pet', others }) => [a, ` is ${an(tongue(a))} ${kind} form of `, b, others ? ' and of other names' : ''],
+  'nickname-of': (a, b) => [a, ` is ${an(tongue(a))} nickname for `, b],
+  'contracted-from': (a, b, { others }) => [a, ` is ${an(tongue(a))} short form of `, b, others ? ' and of other names' : ''],
+  'augmentative-of': (a, b) => [a, ` is ${an(tongue(a))} augmentative of `, b],
+  'feminine-of': (a, b) => [a, ` is the ${tongue(a)} feminine form of `, b],
+  'masculine-of': (a, b) => [a, ` is the ${tongue(a)} masculine form of `, b],
+  'opposite-gender-of': (a, b) => [a, ` is the ${tongue(a)} counterpart for the other gender of `, b],
+  'same-reading-as': (a, b) => (/kana$|gana$/.test(writing(a))
+    ? [bare(a), ` is ${tongue(a)} ${a.latin} in ${writing(a)}, and `, bare(b), ' can be read the same way']
+    : [`In ${tongue(a)}, `, bare(a), ' and ', bare(b), ` can both be read ${a.latin}`]),
+  'derived-from': (a, b) => [a, ' comes from ', ...old(b)],
+  'borrowed-from': (a, b) => [a, ' was borrowed from ', ...old(b)],
+  'compound-of': (a, b) => [a, ' is built with ', ...old(b)],
+  'contains-element': (a, b) => [...(writing(a) === 'kanji' ? [`The reading ${a.latin} of `, bare(a)] : [a]), ` is built on ${b.raw.attrs?.kind === 'triliteral-root' ? 'the ' : ''}`, ...old(b)],
+  'patronymic-of': (a, b) => [a, ` is ${an(tongue(a))} surname made from `, b],
 };
+SENTENCE['phonetic-loan-of'] = SENTENCE['language-form-of'] = SENTENCE['interlingual-equivalent-of'];
+
+/** A name as plain text, with its reading: "寛 (Hiroshi)". */
+export const written = (n) => (n.latin ? `${n.label} (${n.latin})` : n.label);
+const plain = (parts) => `${parts.map((p) => (typeof p === 'string' ? p : written(p))).join('')}.`;
 
 // for the lineage view, with the ancestor above
 const ANCESTOR_IS_OBJECT = new Set(['derived-from', 'borrowed-from', 'compound-of', 'contains-element', 'patronymic-of']);
@@ -39,7 +77,7 @@ const LANG_GROUP = {
   hrv: 'Slavic', srp: 'Slavic', bos: 'Slavic', bul: 'Slavic', mkd: 'Slavic', slk: 'Slavic', pol: 'Slavic', ces: 'Slavic', rus: 'Slavic', 'sla-pro': 'Slavic',
   deu: 'Germanic', eng: 'Germanic', goh: 'Germanic', 'gem-pro': 'Germanic',
   ita: 'Romance', fra: 'Romance', lat: 'Romance',
-  ara: 'Semitic', tur: 'Turkic', jpn: 'Japonic', wol: 'Atlantic', swa: 'Bantu',
+  ara: 'Semitic', tur: 'Turkic', jpn: 'Japonic', swa: 'Bantu',
 };
 
 function popularityOf(n) {
@@ -50,53 +88,48 @@ function popularityOf(n) {
 }
 
 export function adapt(raw) {
-  const label = (n) => n.form ?? n.attrs?.label_en ?? n.id;
-  const nodes = raw.nodes.map(n => ({
-    id: n.id, label: label(n), lang: n.lang, script: n.script, ipa: n.ipa,
-    type: n.type === 'form' ? 'given' : n.type,
-    gender: n.attrs?.gender ? n.attrs.gender.toUpperCase() : undefined,
-    popularity: popularityOf(n), chips: [], raw: n,
-  }));
-  const byId = new Map(nodes.map(n => [n.id, n]));
+  const nodes = raw.nodes.map((n) => {
+    const codes = n.attrs?.langs ?? (n.lang ? [n.lang] : []), region = n.attrs?.region;         // a region says more where peoples of many languages share a name
+    const langs = region ? [region] : codes.map(language);
+    return {
+      id: n.id, label: n.form ?? n.attrs?.label_en ?? n.id, latin: n.latin, meaning: n.attrs?.meaning_en ?? n.attrs?.kanji_gloss_en,
+      lang: langs[0], langs, region, tag: codes.length ? tagOf(codes[0]) : undefined,
+      script: n.script, ipa: n.ipa, said: langs.map((l, i) => [l, i ? n.attrs.ipa_by_lang?.[codes[i]] : n.ipa]).filter(([, ipa]) => ipa),
+      type: n.type === 'form' ? 'given' : n.type,
+      gender: n.attrs?.gender ? n.attrs.gender.toUpperCase() : undefined,
+      popularity: popularityOf(n), chips: [], raw: n,
+    };
+  });
+  const byId = new Map(nodes.map((n) => [n.id, n]));
   const edges = [];
-  const chipOnly = new Set();
-  // numbered after the others are left out, so the marks do not change with rows nobody sees
-  raw.edges.filter(e => FAMILY_OF[e.predicate]).forEach((e, i) => {
-    const fam = FAMILY_OF[e.predicate];
-    const assertionId = `as-${i}`;
+  for (const e of raw.edges) {
+    const fam = FAMILY_OF[e.predicate], a = byId.get(e.src), b = byId.get(e.dst);
+    if (!fam || !a || !b) continue;
+    const say = SENTENCE[e.predicate](a, b, e.attrs ?? {}), sentence = plain(say), id = `${e.src}|${e.predicate}|${e.dst}`;
     if (fam === 'F1') {
       // chip on the object; the subject spelling is a chip, not a node
-      const host = byId.get(e.dst), form = byId.get(e.src);
-      if (host && form) {
-        host.chips.push({ id: `chip-${i}`, label: form.label, assertionId, status: i % 7 === 3 ? 'disputed' : 'open', script: form.script });
-        chipOnly.add(form.id);
-      }
-      return;
+      b.chips.push({ id, label: a.label, script: a.script, tag: a.tag, say, sentence });
+      continue;
     }
-    const conf = e.attrs?.confidence;
-    const provenance = conf != null && conf < 0.6 ? 'modelled' : (i % 11 === 5 ? 'community' : (i % 13 === 7 ? 'unknown' : 'recorded'));
     const lineage = ANCESTOR_IS_OBJECT.has(e.predicate);
     edges.push({
-      id: assertionId, assertionId, predicate: e.predicate, family: fam,
+      id, predicate: e.predicate, family: fam,
       from: lineage ? e.dst : e.src, to: lineage ? e.src : e.dst,
       directed: fam === 'F5' || lineage,
-      provenance,
-      certainty: conf != null && conf < 0.5 ? 'uncertain' : 'some',
-      status: i % 17 === 9 ? 'disputed' : (i % 23 === 11 ? 'suppressed' : 'open'),
-      label: `${byId.get(e.src)?.label ?? e.src} — ${WORDING[e.predicate] ?? e.predicate} — ${byId.get(e.dst)?.label ?? e.dst}`,
+      label: FAMILY_LABEL[fam], say, sentence,
     });
-  });
-  // nodes that only exist as chips leave the graph (unless something else links them)
-  const linked = new Set(edges.flatMap(e => [e.from, e.to]));
-  const keptNodes = nodes.filter(n => !chipOnly.has(n.id) || linked.has(n.id));
+  }
+  // who has no link, or stands on another name as a chip, leaves the graph
+  const linked = new Set(edges.flatMap((e) => [e.from, e.to]));
+  const keptNodes = nodes.filter((n) => linked.has(n.id));
   const groups = new Map();
   for (const n of keptNodes) {
-    const g = LANG_GROUP[n.lang];
-    if (!g) continue;
+    const g = LANG_GROUP[n.raw.lang];
+    if (!g || n.region) continue;
     if (!groups.has(g)) groups.set(g, { id: g, label: g, members: [] });
     groups.get(g).members.push(n.id);
   }
-  return { nodes: keptNodes, edges, groups: [...groups.values()].filter(g => g.members.length > 1) };
+  return { nodes: keptNodes, edges, groups: [...groups.values()].filter((g) => g.members.length > 1) };
 }
 
 /** The k-hop neighbourhood of `id` (what an endpoint would return). */
@@ -118,4 +151,16 @@ export function neighbourhood(data, id, hops = 2, filterEdge = () => true) {
     edges: edges.filter(e => keep.has(e.from) && keep.has(e.to)),
     groups: data.groups.map(g => ({ ...g, members: g.members.filter(m => keep.has(m)) })).filter(g => g.members.length > 1),
   };
+}
+
+/** Everybody within reach of `id`, the nearest first, each with the link it was reached by: id → link (null for `id` itself). */
+export function ways({ edges }, id) {
+  const by = new Map([[id, null]]), queue = [id];
+  for (const at of queue) {
+    for (const e of edges) {
+      const other = e.from === at ? e.to : e.to === at ? e.from : null;
+      if (other != null && !by.has(other)) { by.set(other, e); queue.push(other); }
+    }
+  }
+  return by;
 }

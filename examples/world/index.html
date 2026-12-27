@@ -410,7 +410,7 @@
         width: 100%;
         transition: all 0.3s ease;
       " onfocus="this.style.borderColor='var(--brand-teal)'; this.style.boxShadow='0 0 10px var(--brand-glow)'" onblur="this.style.borderColor='var(--border-color)'; this.style.boxShadow='none'">
-        <option value="global" selected style="background: var(--bg-dark); color: #fff;">Global Name Network (90+ Nodes)</option>
+        <option value="global" selected style="background: var(--bg-dark); color: #fff;">Global Name Network</option>
         <option value="curated" style="background: var(--bg-dark); color: #fff;">Curated Demo (Alexander & Co.)</option>
       </select>
     </div>
@@ -569,7 +569,7 @@ const ANCHOR_ALIASES = {
   'friedrich': 'friedrich-de',
   'frederick': 'frederick-en',
   'fritz':     'fritz-de',
-  'hiroshi':   'hiroshi-rom',
+  'hiroshi':   'hiroshi-ja-kanji-kan',
   'hiro':      'hiro-rom',
 };
 
@@ -644,7 +644,6 @@ async function loadGlobalDataset() {
         'eng': 'English',
         'tur': 'Turkish',
         'bos': 'Bosnian',
-        'wol': 'Wolof',
         'swa': 'Swahili',
         'deu': 'German',
         'goh': 'Old High German',
@@ -656,7 +655,8 @@ async function loadGlobalDataset() {
         'hira': 'Hiragana',
         'kana': 'Katakana'
       };
-      const lang = LANG_MAP[node.lang] || node.lang || 'Unknown';
+      const langs = (node.attrs?.langs ?? [node.lang]).map(l => LANG_MAP[l] || l || 'Unknown');
+      const lang = node.attrs?.region || langs[0] + (langs.length > 1 ? ` +${langs.length - 1}` : '');
       
       // Popularity — prefer world total, otherwise sum all countries
       let popularity = 0.5;
@@ -699,7 +699,7 @@ async function loadGlobalDataset() {
         noteParts.push(`Register: ${node.attrs.register}`);
       }
       if (node.ipa) {
-        noteParts.push(`IPA: /${node.ipa}/`);
+        noteParts.push(`IPA: /${node.ipa}/${langs.length > 1 ? ` in ${langs[0]}` : ''}`);
       }
       if (node.attrs?.note) {
         noteParts.push(node.attrs.note);
@@ -728,13 +728,14 @@ async function loadGlobalDataset() {
       const pred = edge.predicate;
       if (pred === 'transliteration-of') type = 'transliteration';
       else if (pred === 'cognate-of') type = 'cognate_of';
-      else if (pred === 'variant-of') type = 'variant_of';
+      else if (pred === 'spelling-variant-of') type = 'variant_of';
+      else if (pred === 'same-reading-as') type = 'same_reading';
       else if (pred === 'derived-from') type = 'derives_from';
       else if (pred === 'patronymic-of') type = 'related_name';
       else if (pred === 'hypocorism-of') type = 'variant_of';
       else if (pred === 'compound-of') type = 'derives_from';
       else if (pred === 'meaning') type = 'derives_from';
-      else if (pred === 'named-after') type = 'related_name';
+      else if (pred === 'borne-by') type = 'related_name';
       else if (pred === 'translation-of') type = 'cognate_of';
       else if (pred === 'interlingual-equivalent-of') type = 'cognate_of';
       else if (pred === 'phonetic-loan-of') type = 'derives_from';
@@ -747,7 +748,7 @@ async function loadGlobalDataset() {
         from: edge.src,
         to: edge.dst,
         type,
-        weight: edge.attrs?.confidence || 0.8
+        weight: 0.8
       };
     });
     

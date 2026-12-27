@@ -44,7 +44,7 @@
   <h1>The <span id="title">Radovan</span> name family</h1>
   <label>Start <select id="anchor">
     <option value="radovan-hr">Radovan</option><option value="muhammad-ar">Muhammad</option>
-    <option value="friedrich-de">Friedrich</option><option value="hiroshi-rom">Hiroshi</option>
+    <option value="friedrich-de">Friedrich</option><option value="hiroshi-ja-kanji-kan">Hiroshi</option>
   </select></label>
   <label>View <select id="layout">
     <option value="sectors">Family (sectors)</option><option value="layered">Lineage (layered)</option>
@@ -52,7 +52,6 @@
   </select></label>
   <button id="back" type="button" disabled>Back</button>
   <button id="expand" type="button" title="addNeighbors on the selected node">Expand selected</button>
-  <label><input type="checkbox" id="supp"> show suppressed</label>
   <button id="dark" type="button">Dark mode</button>
   <button id="svg" type="button">Save SVG</button>
   <button id="png" type="button">Save PNG</button>
@@ -65,11 +64,11 @@
     <p class="hint">Click a name to re-centre, a line to see the link, a pill to see a spelling. Keyboard: Tab into the graph, ←/→ walk the neighbours, ↓ step into a neighbour's links, ↑ step back, Enter re-centres, Esc goes back, Tab reaches the focused name's links and spellings.</p>
   </aside>
 </main>
-<footer>Illustrative data (examples/ui_sample_network.json). Lines: solid recorded · dashed modelled · dot = community · dotted unknown · // disputed · ? uncertain.</footer>
+<footer>Sample data (examples/ui_sample_network.json).</footer>
 
 <script type="module">
 import { MondoGraph, VERSION } from '../../dist/mondograph.esm.js';
-import { adapt, neighbourhood, FAMILY_LABEL } from './adapt.js';
+import { adapt, neighbourhood, written, FAMILY_LABEL } from './adapt.js';
 
 const raw = await (await fetch('../ui_sample_network.json')).json();
 const DATA = adapt(raw);
@@ -95,33 +94,30 @@ const graph = new MondoGraph({
   ariaLabel: 'Name family graph',
   drawerId: 'drawer',
   getNeighbors: async (id) => neighbourhood(DATA, id, 2, $('layout').value === 'layered' ? lineageOnly : () => true),
-  describeEdge: (edge) => edge.label ?? edge.predicate,
+  describeEdge: (edge) => edge.sentence,
   onSelect: (node) => {
     selectedNodeId = node.id;
     $('title').textContent = node.label;
     $('back').disabled = !graph.canGoBack;
-    drawer.innerHTML = `<h2>${esc(node.label)}</h2><dl>
-      <dt>Language</dt><dd>${esc(node.lang ?? '—')}</dd>
+    drawer.innerHTML = `<h2>${esc(written(node))}</h2><dl>
+      <dt>Language</dt><dd>${esc(node.langs.join(', ') || '—')}</dd>
+      ${node.meaning ? `<dt>Meaning</dt><dd>${esc(node.meaning)}</dd>` : ''}
       <dt>Type</dt><dd>${esc(node.type)}</dd>
-      ${node.ipa ? `<dt>IPA</dt><dd>/${esc(node.ipa)}/</dd>` : ''}
+      ${node.said.length ? `<dt>IPA</dt><dd>${node.said.map(([lang, ipa]) => `/${esc(ipa)}/${node.langs.length > 1 ? ` in ${esc(lang)}` : ''}`).join(', ')}</dd>` : ''}
       <dt>Spellings</dt><dd>${(node.chips ?? []).map(c => esc(c.label)).join(', ') || '—'}</dd></dl>`;
   },
   onEdgeSelect: (edge) => {
     if (!edge) return;
     drawer.innerHTML = `<h2>${esc(FAMILY_LABEL[edge.family] ?? edge.family)}</h2>
-      <p>${esc(edge.label)}</p><dl>
-      <dt>Predicate</dt><dd>${esc(edge.predicate)}</dd><dt>Provenance</dt><dd>${esc(edge.provenance)}</dd>
-      <dt>Certainty</dt><dd>${esc(edge.certainty)}</dd><dt>Status</dt><dd>${esc(edge.status)}</dd>
-      <dt>Assertion</dt><dd>${esc(edge.assertionId)}</dd></dl>
-      <p><button type="button" id="confirm">Confirm</button> <button type="button" id="dispute">Dispute</button> <button type="button" id="close">Back to graph</button></p>`;
-    $('confirm').focus();
+      <p>${esc(edge.sentence)}</p><dl><dt>Predicate</dt><dd>${esc(edge.predicate)}</dd></dl>
+      <p><button type="button" id="close">Back to graph</button></p>`;
+    $('close').focus();
     $('close').onclick = () => graph.focusEdge(edge.id);
   },
   onChipSelect: (node, chip) => {
     drawer.innerHTML = chip.overflow
       ? `<h2>${chip.count} more spellings of ${esc(node.label)}</h2><p>${chip.hidden.map(c => esc(c.label)).join(', ')}</p>`
-      : `<h2>${esc(chip.label)}</h2><p>Same name as ${esc(node.label)}, other spelling or script.</p><dl>
-         <dt>Status</dt><dd>${esc(chip.status)}</dd><dt>Assertion</dt><dd>${esc(chip.assertionId)}</dd></dl>`;
+      : `<h2>${esc(chip.label)}</h2><p>${esc(chip.sentence)}</p>`;
   },
   onCenterChange: () => { $('back').disabled = !graph.canGoBack; },
 });
@@ -144,7 +140,6 @@ $('layout').onchange = () => {
   graph.setCenter(graph.centerId, { push: false });
 };
 $('back').onclick = () => graph.back();
-$('supp').onchange = (e) => graph.setShowSuppressed(e.target.checked);
 $('expand').onclick = () => {
   const id = selectedNodeId ?? graph.centerId;
   graph.addNeighbors(id, neighbourhood(DATA, id, 1));
