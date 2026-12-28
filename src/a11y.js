@@ -66,6 +66,9 @@ export function defaultDescribeEdge(edge, ctx = {}) {
   }
   const label = String(edge.label ?? '').trim() || null, rel = label ?? edge.family ?? edge.type, words = label ?? String(rel).replace(/[-_]/g, ' ');
   if (rel == null) return (s.related ?? EN.related)(other) + tail;
+  // A whole sentence names both already. "short for Radovan" does not on Radovan's button: Rado is only a part of that name.
+  const mine = ctx.node && nameOf(ctx.node);
+  if (label && other && mine && label.includes(mine) && (mine !== other && mine.includes(other) ? label.split(mine).join(' ') : label).includes(other)) return label + tail;
   // A label or a type is read from → to. Said from the other end it would turn round: "Rade short for Radovan", not "Radovan, short for Rade".
   if (other && edge.directed !== false && rel !== edge.family && edge.to === ctx.node?.id && edge.from !== edge.to) return `${other} ${words} ${nameOf(ctx.node)}${tail}`;
   return (other ? `${words} ${other}` : words) + tail;

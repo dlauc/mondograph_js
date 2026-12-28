@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { installFakeDom, makeContainer } from './helpers/fakedom.js';
 import { ownership, shareOf, shareText, tieOf, withoutHeirs } from '../src/layouts/ownership.js';
 import { normalizeEdges, normalizeNodes } from '../src/graphutil.js';
+import { ink, opsToSVG } from '../src/ops.js';
 import { cardFace } from '../src/renderers/card.js';
 import { resolveTheme } from '../src/theme.js';
 import * as demo from '../examples/estate/data.js';
@@ -322,5 +323,16 @@ test('the demo register adds up: the shares of every parcel make one', () => {
   for (const p of demo.parcels) {
     const sum = demo.shares.filter(s => s[1] === p.id).reduce((t, s) => t + shareOf({ label: s[2] }), 0);
     assert.ok(Math.abs(sum - 1) < 1e-9, `${p.number}: ${sum}`);
+  }
+});
+
+test('a saved picture says how transparent a colour is beside it: programs that ignore #rrggbbaa and rgba() would draw every share as a whole', () => {
+  assert.equal(opsToSVG([{ k: 'box', x: 0, y: 0, w: 10, h: 4, fill: '#2c5fc433', stroke: 'rgba(22, 24, 28, .5)' }]), '<rect x="0" y="0" width="10" height="4" rx="0" fill="#2c5fc4" fill-opacity="0.2" stroke="rgb(22, 24, 28)" stroke-opacity="0.5" stroke-width="1"/>');
+  assert.match(opsToSVG([{ k: 'box', x: 0, y: 0, w: 10, h: 4, fill: 'rgb(1, 2, 3)' }, { k: 'box', x: 0, y: 0, w: 10, h: 4, stroke: '#abcdef' }]), /fill="rgb\(1, 2, 3\)".*fill="none" stroke="#abcdef" stroke-width="1"/);
+  assert.deepEqual([ink('fill', '#abcdef', 0.5), ink('stroke', '#abcdef80', 0.5), ink('fill', 'rgba(1,2,3,0.5)', 0.1), ink('fill', 'rgba(1,2,3,1)'), ink('fill', 'transparent'), ink('fill', 'rgba("><script>,1)')],
+    ['fill="#abcdef" fill-opacity="0.5"', 'stroke="#abcdef" stroke-opacity="0.251"', 'fill="rgb(1,2,3)" fill-opacity="0.05"', 'fill="rgb(1,2,3)"', 'fill="none"', 'fill="rgba(&quot;&gt;&lt;script&gt;,1)"']);
+  for (const mode of ['light', 'dark']) {
+    g.setData(DATA, 'p1'); g.setColorScheme(mode);
+    assert.ok(/ fill-opacity="0\.\d+"/.test(g.toSVG()) && !/"#[\da-f]{8}"|rgba\(/i.test(g.toSVG()), mode);
   }
 });

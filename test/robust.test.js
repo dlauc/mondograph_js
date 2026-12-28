@@ -108,7 +108,7 @@ test('the fit button frees what is left under the buttons', () => {
     const { g, el } = make({ layout: 'sectors', controls: true }, 390, 640), fit = el.querySelectorAll('button').find(b => b.getAttribute('aria-label') === 'Fit to view');
     g.setData(STAR, 'n0');
     let met = 0;
-    for (let W = 300; W <= 480; W += 20) for (let H = 260; H <= 520; H += 20) {
+    for (let W = 240; W <= 480; W += 20) for (let H = 260; H <= 520; H += 20) {
       resize(g, el, W, H, true); rest();
       const at = hidden(g, W, H);
       if (at.cut.length || !at.under.length) continue;
@@ -1304,4 +1304,19 @@ test('a device that falls behind gets hairlines while a large scene moves, and f
   assert.ok(go('n0', 100).every(([moving, thin]) => moving === thin), 'the next time from the start');
   go('n3', 16.7);
   assert.ok(go('n8', 16.7).every(([, thin]) => !thin), 'it has caught up');
+});
+
+test('a graph without headings fits as well as the same one with them: a little smaller before a name starts cut or under the buttons', () => {
+  coarse = true;
+  try {
+    const names = (n) => ({ nodes: Array.from({ length: n }, (_, i) => ({ id: `n${i}`, label: `Radoslava ${i}` })), edges: Array.from({ length: n - 1 }, (_, i) => ({ from: 'n0', to: `n${i + 1}`, family: `F${2 + (i % 4)}` })) });
+    let tight = 0;
+    for (const n of [8, 11, 14, 17]) for (const W of [360, 390]) for (let H = 340; H <= 480; H += 20) {
+      const at = [undefined, (f) => `Heading ${f}`].map((sectorLabels) => { const { g } = make({ layout: 'sectors', theme: 'names', layoutOptions: { sectorLabels } }, W, H); g.setData(names(n), 'n0'); rest(); const o = { ...hidden(g, W, H), scale: g.view.scale }; g.destroy(); return o; });
+      if (at[1].cut.length || at[1].under.length) continue;
+      assert.deepEqual([at[0].cut, at[0].under], [[], []], `${n} names, ${W}×${H}`);
+      if (at[0].scale < 0.86 * 0.88 - 1e-6) tight++;
+    }
+    assert.ok(tight, 'one that fits only with the last step');
+  } finally { coarse = false; }
 });

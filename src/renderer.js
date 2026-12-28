@@ -1051,7 +1051,7 @@ export class Renderer {
     const styles = this._styleMap();
     const ink = theme.nodeLabel ?? '#22202b';
     const scene = { W: this.W, H: this.H, vx: 0, vy: 0, background: theme.background, font: theme.font,
-      ink, hulls: [], edges: [], nodes: [], chips: [], captions: [] };
+      ink, plate: theme.labelBackground ?? theme.background, accent: theme.accent ?? theme.centerGlow, hulls: [], edges: [], nodes: [], chips: [], captions: [] };
     const ha = theme.hullAlpha ?? 0.08;
     for (const h of this.hullShapes()) {
       scene.hulls.push({ d: h.curves.map(curveD).join(''), color: h.group.color ?? theme.hullColor ?? theme.accent,
@@ -1071,9 +1071,9 @@ export class Renderer {
       if (alpha < 0.01) continue;
       scene.edges.push({ x1: g.x1, y1: g.y1, x2: g.x2, y2: g.y2, mx: g.mx, my: g.my, ux: g.ux, uy: g.uy,
         d: g.pts ? pathD(g.pts, g.smooth ? 0 : 7) : undefined,
-        stroke: active.has(e.id) ? (theme.accent ?? st.stroke) : st.stroke,
-        width: st.width, dash: st.dash, alpha, arrow: st.arrow, strike: st.strike, uncertain: st.uncertain,
-        label: active.has(e.id) ? e.label : undefined });
+        dash: st.dash, arrow: st.arrow, strike: st.strike, uncertain: st.uncertain,
+        ...(active.has(e.id) ? { stroke: scene.accent ?? st.stroke, width: st.width + 1.6, alpha: Math.max(alpha, 0.95),      // as drawEdges and drawEdgeLabel have it
+          label: e.label, labelW: e.label ? this.measure(String(e.label), `600 11px ${theme.font}`) + 14 : 0 } : { stroke: st.stroke, width: st.width, alpha }) });
     }
     const order = [...this.nodes].sort((a, b) => (a.id === this.centerId) - (b.id === this.centerId));
     for (const n of order) {
@@ -1091,6 +1091,7 @@ export class Renderer {
     }
     if (fit && scene.nodes.length) {
       const b = this._sceneBounds();
+      for (const e of scene.edges) if (e.labelW) { b.x0 = Math.min(b.x0, e.mx - e.labelW / 2); b.x1 = Math.max(b.x1, e.mx + e.labelW / 2); b.y0 = Math.min(b.y0, e.my - 26); }      // the word of a line in hand, on its plate
       scene.vx = b.x0 - margin + BESIDE; scene.vy = b.y0 - margin + 14;
       scene.W = b.x1 - b.x0 + 2 * (margin - BESIDE); scene.H = b.y1 - b.y0 + 2 * margin - 28;
     }

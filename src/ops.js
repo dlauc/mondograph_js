@@ -55,13 +55,24 @@ export function paintOps(ctx, ops) {
 const n = (v) => Math.round(v * 100) / 100;
 const ANCHOR = { center: 'middle', right: 'end' };
 
+/**
+ * A colour in SVG; `kind` is fill or stroke, `alpha` an opacity on top of the colour's own. Both stand beside
+ * the colour: some programs ignore what #rrggbbaa and rgba() say, and draw a pale bar as a full one.
+ */
+export function ink(kind, c, alpha) {
+  if (c === 'transparent') return `${kind}="none"`;
+  const hex = /^(#[\da-f]{6})([\da-f]{2})$/i.exec(c), rgba = /^rgba\(((?:[\d.%\s]+,){2}[\d.%\s]+)(?:,\s*([\d.]+)\s*)?\)$/i.exec(c);
+  const all = Math.round(1000 * (alpha ?? 1) * (hex ? parseInt(hex[2], 16) / 255 : rgba?.[2] ?? 1)) / 1000;
+  return `${kind}="${hex?.[1] ?? (rgba ? `rgb(${rgba[1]})` : escapeXml(c))}"${all < 1 ? ` ${kind}-opacity="${all}"` : ''}`;
+}
+
 /** The same operations as SVG markup. */
 export function opsToSVG(ops) {
   return ops.map((o) => {
-    const paint = `fill="${o.fill ? escapeXml(o.fill) : 'none'}"` + (o.stroke && o.lw !== 0 ? ` stroke="${escapeXml(o.stroke)}" stroke-width="${n(o.lw ?? 1)}"${o.dash ? ` stroke-dasharray="${o.dash.join(' ')}"` : ''}` : '');
+    const paint = (o.fill ? ink('fill', o.fill) : 'fill="none"') + (o.stroke && o.lw !== 0 ? ` ${ink('stroke', o.stroke)} stroke-width="${n(o.lw ?? 1)}"${o.dash ? ` stroke-dasharray="${o.dash.join(' ')}"` : ''}` : '');
     if (o.k === 'box') return `<rect x="${n(o.x)}" y="${n(o.y)}" width="${n(o.w)}" height="${n(o.h)}" rx="${n(Math.min(o.r ?? 0, o.w / 2, o.h / 2))}" ${paint}/>`;
     if (o.k === 'path') return `<path d="${o.d}" transform="translate(${n(o.x)} ${n(o.y)}) scale(${n(o.s ?? 1)})" stroke-linecap="round" stroke-linejoin="round" ${paint}/>`;
     const anchor = ANCHOR[o.align] ? ` text-anchor="${ANCHOR[o.align]}"` : '';
-    return `<text x="${n(o.x)}" y="${n(o.y)}"${anchor} font-size="${n(o.size)}" font-weight="${o.weight ?? 400}"${o.italic ? ' font-style="italic"' : ''} font-family="${escapeXml(o.family)}" fill="${escapeXml(o.fill)}">${escapeXml(o.t)}</text>`;
+    return `<text x="${n(o.x)}" y="${n(o.y)}"${anchor} font-size="${n(o.size)}" font-weight="${o.weight ?? 400}"${o.italic ? ' font-style="italic"' : ''} font-family="${escapeXml(o.family)}" ${ink('fill', o.fill)}>${escapeXml(o.t)}</text>`;
   }).join('');
 }

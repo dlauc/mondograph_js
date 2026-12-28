@@ -449,10 +449,12 @@ export class MondoGraph {
   /**
    * Pan (and zoom out if needed) so that a node, or a list of nodes, is on screen and
    * clear of the buttons. `inset` is what covers the graph at its edges, such as an
-   * open drawer: {bottom: 280}. Once that is gone, `reveal(null)` takes the picture back: to
-   * the starting view, if it had that, with whatever has come since; else to where it was, unless
-   * something else has moved it or what was revealed would be out of sight there. Once the
-   * reader has moved it, it stays.
+   * open drawer: {bottom: 280}, or {} for details beside the graph. Once that is gone,
+   * `reveal(null)` takes the picture back: to the starting view, if it had that, with whatever
+   * has come since; else to where it was, unless something else has moved it or what was revealed
+   * would be out of sight there. The same goes for what the page had brought into view before,
+   * without an `inset`; where there is no room for both, what was revealed last comes first.
+   * Once the reader has moved the picture, it stays.
    */
   reveal(id, inset) {
     const r = this._renderer, same = (a, b) => Math.abs(a.scale / b.scale - 1) < 1e-3 && Math.hypot(a.panX - b.panX, a.panY - b.panY) < 0.5;
@@ -461,15 +463,16 @@ export class MondoGraph {
     if (id != null) {
       const from = was?.from ?? r.viewTarget, auto = was?.auto ?? this._viewAuto, ids = [id].flat().map(String).filter(x => this._sceneNodeById.has(x));
       this._reveal(ids, inset);
-      if (was || !same(from, r.viewTarget)) this._aside = { ...was, ids, from, auto, to: r.viewTarget, version: this._layoutVersion };
+      // Without an inset nothing covers the graph: a view of the reader's own goes on from here, and a later reveal(null) leads back to it.
+      if (was || (!same(from, r.viewTarget) && (inset || (auto && this._fits())))) this._aside = { ...was, ids, kept: inset ? was?.kept : ids, from, auto, to: r.viewTarget, version: this._layoutVersion };
       return;
     }
     if (!was) return;
-    const ids = was.ids.filter(x => this._sceneNodeById.has(x)), clear = (list, v) => list.every(x => this._isClear(x, r.W, r.H, v));
+    const here = (list = []) => list.filter(x => this._sceneNodeById.has(x)), ids = here(was.ids), kept = here(was.kept), clear = (list, v) => list.every(x => this._isClear(x, r.W, r.H, v));
     if (was.auto && this._fits()) {
       this._home({ ...this._want, ...(was.opened && { opened: true }) });
-      for (const list of [ids, [r.focusedId].filter(x => this._sceneNodeById.has(x))]) if (!clear(list)) this._reveal(list);
-    } else if (clear(ids, was.from)) {
+      for (const list of [kept, ids, here([r.focusedId])]) if (!clear(list)) this._reveal(list);
+    } else if (clear([...kept, ...ids], was.from)) {
       this._viewAuto = was.auto;
       r.animateView(was.from, 300);
       this._syncControls();
@@ -951,7 +954,7 @@ export class MondoGraph {
       const b = this._bounds(null, 'names'), { scale: s, panX, panY } = v;
       const clear = b.x0 * s + panX >= 0 && b.y0 * s + panY >= 0 && b.x1 * s + panX <= W && b.y1 * s + panY <= H && !this._covers(v, c);
       const rest = [...less, ...(head ? ['names'] : [])];
-      v = clear ? { ...v, clear } : first(rest) ?? first(rest, undefined, true) ?? v;
+      v = clear ? { ...v, clear } : first(rest) ?? first(rest.length ? rest : ['all'], undefined, true) ?? v;
     }
     if (!head) return v;
     const seen = ({ scale, panX, panY }) => {

@@ -405,9 +405,8 @@ test('edgeFocus as a number: that strength for the others, but a line that runs 
   g._renderer.hoveredId = 'l';
   assert.equal(g._edgeAlphaOf(g._edgeById.get('behind')), 1, 'in hand it is as strong as any');
   g._renderer.hoveredId = null;
-  const svg = g.toSVG();
-  assert.match(svg, /stroke-opacity="0\.45"/);
-  assert.match(svg, /stroke-opacity="0\.12"/);
+  const [behind, past, own] = [...g.toSVG().matchAll(/<line [^>]*stroke-opacity="([\d.]+)"/g)].map((m) => +m[1]);        // the colour of the lines is transparent itself
+  assert.ok(Math.abs(past / own - 0.45) < 0.005 && Math.abs(behind / own - 0.12) < 0.005, `${[behind, past, own]}`);
   at.c = [400, 520];
   g.setLayout(layout);
   assert.equal(g._edgeAlphaOf(g._edgeById.get('behind')), 0.45, 'after another layout it is worked out again');

@@ -22,7 +22,7 @@ name still work.
 ## Install
 
 ```bash
-npm i github:dlauc/mondograph_js#v0.3.1
+npm i github:dlauc/mondograph_js#v0.4.0
 ```
 
 `dist/` and `index.d.ts` are committed, so an install runs no build step.
@@ -158,8 +158,9 @@ group = { id, members: string[], label?, color?, padding? }
 `lang` is the code of a language (`hr`, `hrv`, `sr-Latn`), or a list of them,
 the main one first. A name says it in words, in the language of `locale`:
 "Croatian +2" on a card, all of them in the middle, in the tooltip and to a
-screen reader. The words are the browser's. For an old language it may have none,
-and then the code stays. With
+screen reader. The words are the browser's, the English ones where it has none in
+that language. For an old language it may have none at all, and then the code
+stays. With
 `strings: { language: (code) => (code === 'grc' ? 'Ancient Greek' : '') }` you give
 the word, and the others still come from the browser. `langLabel` replaces it for
 one name ("West African"). In scenes of more than 400 names a disc has room for the
@@ -277,7 +278,10 @@ details panel: `reveal(id, { bottom: 280 })` keeps the node clear of the panel, 
 `wayToCenter(id)` tells how a node is connected to the middle. Once the panel is
 closed, `reveal(null)` goes back to the starting view, with whatever has come since,
 or to the reader's own view if they had moved the picture before, unless the node
-would be cut there or under the buttons. If they have moved it since, it stays.
+would be cut there or under the buttons. The same goes for what you had revealed
+without an inset before; if there is no room for both, the node comes first. If the
+reader has moved the picture since, it stays. For a panel beside the graph pass
+`{}`: without an inset the node takes the place of what you had revealed before.
 
 ## Themes
 
@@ -373,11 +377,11 @@ partner of Ivo Kos"). In trees and ownership views every card says why it is
 there, wherever the reader comes from ("Ana Kos, holds 1/4 of 1204/3").
 `describeNode(node, {edge, anchor, index, total})` and `describeEdge(edge)`
 change what is said. Without them, the label of an edge is read from its `from`
-to its `to` ("Rade short for Radovan"), unless it is `directed: false`. In all
-these texts, yours too, a name whose `lang` is known is marked with it, so a
-screen reader can say "Radovan" in Croatian and the rest in the language of the
-page. With `prefers-reduced-motion`, nodes jump straight to their places. Buttons
-are 44 px on touch screens.
+to its `to` ("Rade short for Radovan"), unless it is `directed: false` or names
+both itself. In all these texts, yours too, a name whose `lang` is known is marked
+with it, so a screen reader can say "Radovan" in Croatian and the rest in the
+language of the page. With `prefers-reduced-motion`, nodes jump straight to their
+places. Buttons are 44 px on touch screens.
 
 A canvas is still a picture. For long or official data, offer a list next to
 it; the three demos do.
@@ -402,23 +406,31 @@ node examples/bench/run.mjs          # phone profile (CPU ×4) + desktop
 
 ## Moving from 0.3
 
-Existing code runs unchanged; some things look different:
+Existing code runs unchanged; some things look different, and TypeScript may ask
+for one change (`node.lang`, below the table):
 
 | new in 0.4 | to keep 0.3 |
 |---|---|
-| languages in words: "Croatian" for `hrv` | `strings: { language: (code) => code.toUpperCase() }` |
-| `sectorLabels` in windows under 560 px too | `sectorLabels: (f) => (el.offsetWidth < 560 ? '' : names[f])`, and for screen readers `describeNode: (n, ctx) => defaultDescribeNode(n, { ...ctx, familyLabel: names[n.family] })` |
-| an idea (`concept`) has the colour of "same meaning" (`F4`) | `theme: { base: 'names', nodeTypes: { concept: { stroke: '#946800' } } }`, `'#c08d12'` in the dark |
+| languages in words: "Croatian" for `hrv`; some cards get wider | `strings: { language: (code) => code.toUpperCase() }` |
+| `sectorLabels` in windows under 560 px too | `sectorLabels: (f) => (el.offsetWidth < 560 ? '' : names[f])`, and for screen readers `describeNode: (n, ctx) => defaultDescribeNode(n, { ...ctx, familyLabel: names[n.family ?? ''] })` |
+| in the themes `names`, `genealogy` and `estate`, an idea (`concept`) has the colour of "same meaning" (`F4`) | `theme: { base: 'names', nodeTypes: { concept: { stroke: '#946800' } } }`, with your theme as `base`; `'#c08d12'` in the dark |
 | to a screen reader, an edge is said in its own direction: "Rade short for Radovan" | `describeEdge` |
 
 Where the view buttons would cover a name or a heading at the start, the picture
-moves aside or gets a little smaller. In a wide window, too, a heading may stand
-beside its names now. The second line on a name is lighter. What is in hand
-(`trace`, `edgeFocus`, a chosen edge) passes behind the names it runs into, and a
-line behind the card of somebody else has 0.12 at most, also where `edgeFocus` is a
-higher number.
+moves aside or gets a little smaller. In a wide window, some headings stand on
+another side of their names. The second line on a name is lighter, and in the same
+three themes a node of type `element` is a little less transparent (0.9, was 0.8).
+What is in hand (`trace`, `edgeFocus`, a chosen edge) passes behind the names it
+runs into, and a line behind the card of somebody else has 0.12 at most, also where
+`edgeFocus` is a higher number.
 
-`lang` may be a list now. In TypeScript, `[node.lang].flat()[0]` is the main one.
+`reading` and `langLabel` on a node are shown now, also where your data had fields
+of that name before. For an edge without label, family and type a screen reader says
+"related to Radovan" (was "related Radovan"), and with `locale: 'hr'` the words for
+graph, related and uncertain are Croatian.
+
+`lang` may be a list now, so TypeScript stops where a callback uses `node.lang` as a
+string. `[node.lang].flat()[0]` is the main language.
 
 ## Moving from 0.2
 

@@ -151,3 +151,5 @@ tabs($('#lang'), lang, (v) => { lang = v; start(); });
 schemeSwitch($('#scheme'), (mode) => { graph.setColorScheme(mode); paintLegend(); });
 $('#list').hidden = view !== 'list';
 start();
+// Back on this page, Chrome may fill in what was chosen before, while the picture starts afresh: the controls say what is shown.
+addEventListener('pageshow', () => { $('#centre').value = centre; $('#heirs').checked = showHeirs; });

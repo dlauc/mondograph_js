@@ -161,6 +161,16 @@ test('a link is said in its own direction from both of its ends', () => {
   assert.deepEqual([say({ label: 'friend', directed: false }, rade, radovan), say({ label: 'friend', directed: false }, radovan, rade)], ['friend Radovan', 'friend Rade'], 'one without a direction');
   for (const label of ['', '  ']) assert.deepEqual([say({ label }, radovan, rade), say({ label, type: 'cousin_of' }, rade, radovan), say({ label, family: 'F2' }, radovan, rade)], ['related to Rade', 'cousin of Radovan', 'F2 Rade'], 'an empty label is none');
   assert.deepEqual([say({ type: 'parent' }, rade, radovan), say({ type: 'parent' }, radovan, rade)], ['parent of Radovan', 'child of Rade']);
+  const whole = 'Rade is short for Radovan';
+  assert.deepEqual([say({ label: whole }, rade, radovan), say({ label: whole, certainty: 'uncertain' }, radovan, rade), say({ label: 'Rade i Radovan imaju isti korijen', directed: false }, radovan, rade)],
+    [whole, `${whole} (uncertain)`, 'Rade i Radovan imaju isti korijen'], 'a whole sentence names both already');
+  const ana = { id: 'rade', label: 'Ana' }, long = { id: 'radovan', label: 'Anamarija' }, half = { label: 'short for Anamarija' };
+  assert.deepEqual([say(half, long, ana), say(half, ana, long)], ['Ana short for Anamarija Anamarija', 'short for Anamarija'], 'a name that is only a part of the other one is not named');
+  assert.deepEqual([say({ label: 'Ana is short for Anamarija' }, long, ana), say({ label: 'Anamarija, in short Ana' }, long, ana)], ['Ana is short for Anamarija', 'Anamarija, in short Ana']);
+  const robert = (id) => ({ id, label: 'Robert' }), lease = { label: 'lease until 2012' };
+  assert.equal(say({ label: 'Robert is the German form of Robert' }, robert('radovan'), robert('rade')), 'Robert is the German form of Robert', 'two alike');
+  assert.equal(say(lease, ana, { id: 'radovan', label: '12' }), 'lease until 2012 12', 'a name that only happens to be in the label');
+  assert.equal(say({ label: 'short for' }, undefined, radovan), 'short for Radovan', 'said of no node');
 });
 
 test('in a tree each name is marked, also in the text of a button and of an arrow', async () => {
@@ -263,4 +273,14 @@ test('the tooltip: a name in its language and direction, the language by name', 
   assert.equal(defaultTooltip({ id: 'a', label: 'أحمد', lang: 'ara', reading: 'Ahmad' }), '<strong dir="auto" lang="ar">أحمد</strong><div class="mg-dim">Ahmad · Arabic</div>');
   assert.equal(defaultTooltip({ id: 'a', label: '<b>' }), '<strong dir="auto">&lt;b&gt;</strong>');
   assert.equal(defaultDescribeNode({ id: 'a', label: 'Ana', lang: 'hrv', langLabel: '' }, { isCenter: true }), 'Ana, centre', 'the page may leave the language out');
+});
+
+test('a page language the browser has no words in (Bosnian in Chrome) gets the English ones', () => {
+  const { DisplayNames } = Intl;
+  Intl.DisplayNames = class { constructor([l], o) { this.own = l === 'bs' ? null : new DisplayNames([l], o); } of(code) { return this.own?.of(code); } };
+  try {
+    assert.deepEqual(['hrv', 'ces', 'sla-pro'].map(resolveStrings('bs').language), ['Croatian', 'Czech', 'sla-pro']);
+    assert.equal(resolveStrings('hr').language('hrv'), 'hrvatski');
+    assert.equal(resolveStrings('bs', { language: (c) => (c === 'hrv' ? 'hrvatski' : '') }).language('hrv'), 'hrvatski');
+  } finally { Intl.DisplayNames = DisplayNames; }
 });

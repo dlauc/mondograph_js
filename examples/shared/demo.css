@@ -138,7 +138,7 @@ main { position: relative; min-height: 0; display: grid; grid-template-columns: 
   .panel { inset: 0 0 0 auto; width: min(320px, 46%); max-height: none; border-radius: 16px 0 0 16px; transform: translateX(105%); }
 }
 h1 .short { display: none; }
-@media (max-height: 620px), (max-width: 640px) { h1:has(.short) .more { display: none; } h1 .short { display: inline; } }
+@media (max-height: 620px), (max-width: 640px) { [data-look="names"] h1 .more { display: none; } h1 .short { display: inline; } }      /* only the names page has a short text */
 @media (max-height: 620px) { h1 .more { display: none; } }      /* “Sample data” stays */
 body:has(#list:not([hidden]), #none:not(:empty)) .hint, body:has(#none:not(:empty)) h1 .more:not(#means *) { display: none; }      /* no name to tap in the list, and none beside one that is alone */
 @media (max-height: 480px) {
@@ -166,8 +166,8 @@ body:has(#list:not([hidden]), #none:not(:empty)) .hint, body:has(#none:not(:empt
 @media (max-width: 640px) and (min-height: 481px) {
   header select { flex: 5 1 110px; width: 0; max-width: none; min-width: 0; padding: 0 4px 0 10px; }
   header select + select { flex: 7 1 140px; }
-  #name { flex: 1 1 174px; }
-  #name + #other { flex: 1 1 calc(100% - 186px); }     /* "Compare with" whole */
+  #name { flex: 1 1 min(174px, 100% - 154px); }
+  #name + #other { flex: 1 1 max(142px, 100% - 186px); }     /* "Compare with" whole */
   #centre { flex-basis: 190px; }                       /* "Čestica 1204/3" whole */
   header input[type="search"] { flex: 6 1 90px; width: 0; min-width: 0; padding: 0 4px 0 10px; }
   .group { flex: 1 1 auto; justify-content: space-between; }

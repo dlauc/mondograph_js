@@ -206,6 +206,7 @@ const lowest = (g) => g.getScene().nodes.reduce((x, y) => (g.positionOf(y.id).y 
 /** Names that are not whole in the window. */
 const cut = (g) => { const { W, H } = g.renderer.containerSize, v = g.view; return [...g._shapes()].filter(([id, s]) => { const p = g.positionOf(id), x = p.x * v.scale + v.panX, y = (p.y + s.dy) * v.scale + v.panY; return x - s.hw * v.scale < -1 || x + s.hw * v.scale > W + 1 || y - s.hh * v.scale < -1 || y + s.hh * v.scale > H + 1; }).map(([id]) => id); };
 const size = (g, W, H) => { Object.assign(g.renderer.canvas, { offsetWidth: W, offsetHeight: H }); g.renderer._resize(); };
+const same = (a, b) => ['panX', 'panY', 'scale'].every((k) => Math.abs(a[k] - b[k]) < 0.01);
 
 test('reveal(null) goes back to the starting view with whatever has come since: other names, a folded one, another focus', async () => {
   const open = (o = {}) => { const g = make({ theme: 'names', layout: 'sectors', data: star(9), centerId: 'a', ...o }, 390, 600); rest(); const low = lowest(g); g.reveal(low, { bottom: 380 }); rest(); assert.ok(cut(g).length, 'pushed up'); return [g, low]; };
@@ -249,7 +250,6 @@ test('reveal(null) after the page has emptied the graph: no fault, and what come
 });
 
 test('reveal(null) where the page has its own places: also after another middle, layout or window', () => {
-  const same = (v, w) => ['panX', 'panY', 'scale'].every((k) => Math.abs(v[k] - w[k]) < 0.01);
   for (const [say, change] of Object.entries({ middle: (g) => g.setCenter('n1'), layout: (g) => g.setLayout('rings'), window: (g) => size(g, 560, 390), nothing() {} })) {
     const g = make({ theme: 'names', layout: 'sectors', fit: false, data: star(9), centerId: 'a' }, 390, 560); rest();
     const low = lowest(g), start = { ...g.view };
@@ -300,10 +300,93 @@ test('a branch opened while something covers the graph: all of the tree later if
   assert.ok(smaller, 'one of them only fits a little smaller than at the start');
 });
 
+/** 24 names in a row, in a window that shows only a part of them. */
+const row = Array.from({ length: 24 }, (_, i) => `k${i}`), linked = (ids) => ({ nodes: ids.map((id) => ({ id, label: `Name ${id}` })), edges: ids.slice(1).map((id, i) => ({ from: ids[i], to: id })) });
+const inRow = (layout = 'layered') => { const g = make({ theme: 'names', layout, data: linked(row), centerId: 'k0' }, 500, 420); rest(); return g; };
+
 test('reveal(null) where the starting view shows only a part: what was chosen stays in sight', () => {
-  const chain = Array.from({ length: 24 }, (_, i) => `k${i}`), g = make({ theme: 'names', layout: 'layered', data: { nodes: chain.map((id) => ({ id, label: `Name ${id}` })), edges: chain.slice(1).map((id, i) => ({ from: chain[i], to: id })) }, centerId: 'k0' }, 500, 420); rest();
+  const g = inRow();
   assert.ok(cut(g).includes('k20'), 'it does not fit');
   g.reveal('k20', { bottom: 200 }); rest(); g.reveal(null); rest();
   assert.ok(!cut(g).includes('k20') && cut(g).length);
   g.destroy();
+});
+
+test('reveal(null): what the page had brought into view before the details were opened stays in sight, however often they are', () => {
+  const g = inRow(), start = { ...g.view };
+  assert.ok(cut(g).includes('k20'));
+  g.reveal('k9'); rest(); g.reveal(['k19', 'k20']); rest();           // of two searches the last
+  for (const id of ['k17', 'k18', 'k17']) {
+    g.reveal(id, { bottom: 200 }); rest(); g.reveal(null); rest();
+    for (const k of ['k19', 'k20', id]) assert.ok(!cut(g).includes(k), `${k} after ${id}`);
+  }
+  g.reveal('k0', { bottom: 200 }); rest(); g.reveal(null); rest();
+  assert.ok(!cut(g).includes('k0'), 'there is no room for both ends: the one the reader has just looked at');
+  g.fitView({ animate: false }); rest(); g.reveal('k0', { bottom: 200 }); rest(); g.reveal(null); rest();
+  assert.ok(cut(g).includes('k20') && same(g.view, start), 'not once the picture has started afresh');
+  g.reveal('k20'); rest(); g.reveal('k0', { bottom: 200 }); rest(); g.reveal(null); rest();
+  assert.ok(!cut(g).includes('k0'), 'the same where the search was the last thing before');
+  g.fitView({ animate: false }); rest(); g.reveal('k20'); rest(); g.setData(linked(row.slice(0, 5)), 'k0'); rest();
+  g.reveal('k2', { bottom: 200 }); rest(); g.reveal(null); rest();
+  assert.deepEqual(cut(g), [], 'other names since: all of them');
+  g.destroy();
+});
+
+test('reveal(null) after details beside the graph: with {} for every card, what the page had brought into view before stays there', () => {
+  const g = inRow();
+  g.reveal('k20'); rest();
+  const before = { ...g.view };
+  for (const id of ['k18', 'k17', 'k19']) { g.reveal(id, {}); rest(); }
+  g.reveal(null); rest();
+  assert.ok(!cut(g).includes('k20') && same(before, g.view));
+  g.destroy();
+});
+
+test('reveal(null) in a picture the reader or the page has placed: back to where it was before the details, with what the page had brought into view', () => {
+  const own = () => Object.fromEntries(row.map((id, i) => [id, { x: 110 + 190 * (i % 4), y: 60 + 95 * Math.floor(i / 4) }]));
+  for (const [who, layout, act] of [['the reader', 'layered', (g) => g.panBy(-60, 10)], ['the page', own, () => {}]]) {
+    let aside = 0;
+    for (const id of row) {
+      const g = inRow(layout); act(g); rest();
+      const theirs = { ...g.view }, found = cut(g).at(-1);
+      g.reveal(found); rest();                                        // a search, say
+      const before = { ...g.view };
+      assert.ok(!same(theirs, before), who);
+      if (id !== found && !cut(g).includes(id)) for (const card of [id, found, id]) {
+        g.reveal(card, { bottom: 220 }); rest(); aside += !same(before, g.view);
+        g.reveal(null); rest();
+        assert.ok(same(before, g.view) && !cut(g).includes(found), `${who}: ${found} after ${card}`);
+      }
+      g.destroy();
+    }
+    assert.ok(aside, 'the details had pushed it aside');
+  }
+});
+
+test('reveal(null) in a picture the reader has moved: what the page brought into view while the details were open is there after the next ones too', () => {
+  for (const [found, next] of [['k0', 'k3'], ['k7', 'k2'], ['k11', 'k6']]) {
+    const g = inRow(), out = () => [found, next].map((id) => cut(g).includes(id)); g.panBy(-60, 10); rest();
+    assert.deepEqual(out(), [true, false]);
+    g.reveal('k1', { bottom: 220 }); rest(); g.reveal(found); rest();
+    assert.deepEqual(out(), [false, false]);
+    g.reveal(next, { bottom: 220 }); rest(); g.reveal(null); rest();
+    assert.deepEqual(out(), [false, false], `${found}, then ${next}`);
+    g.destroy();
+  }
+});
+
+test('a saved picture: a line in hand and its word look as on screen, the word on its plate', () => {
+  const at = { a: [400, 300], b: [250, 300], c: [100, 300] };
+  for (const theme of [undefined, 'names', { base: 'names', background: 'transparent' }]) {
+    const g = make({ ...(theme && { theme }), layout: fixed(at) }), line = () => +g.toSVG().match(/<line [^>]*stroke-width="([\d.]+)"/)[1];
+    g.setData({ nodes: Object.keys(at).map((id) => ({ id, label: `Name ${id}` })), edges: [{ id: 'ac', from: 'a', to: 'c', label: 'a longer word' }] }, 'a'); rest();
+    const thin = line();
+    assert.ok(!g.toSVG().includes('a longer word'));
+    g.selectEdge('ac');
+    const svg = g.toSVG(), [, w, plate, rim, ink] = svg.match(/<rect [^>]*width="([\d.]+)" height="20" rx="10" fill="([^"]+)" stroke="([^"]+)"\/>\s*<text [^>]*fill="([^"]+)">a longer word</) ?? [];
+    assert.deepEqual([plate, rim, ink], [g.theme.labelBackground, g.theme.accent ?? g.theme.centerGlow, g.theme.nodeLabel ?? '#22202b']);
+    assert.ok(w > 14 && line() - thin > 1.5);
+    assert.ok(!svg.includes('paint-order'), 'many programs do not know it, and paint a rim over the letters');
+    g.destroy();
+  }
 });

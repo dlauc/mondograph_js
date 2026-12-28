@@ -61,11 +61,16 @@ const WORDS = {
 export function resolveStrings(locale, overrides) {
   const tag = String(locale ?? 'en').replace(/[.@].*/, '').replace(/_/g, '-');         // 'hr_HR.UTF-8' → 'hr-HR'
   const key = tag.toLowerCase().split('-')[0], own = overrides?.language, said = new Map();
-  let names;
-  const list = (...locales) => new Intl.DisplayNames(locales, { type: 'language', fallback: 'none' });
+  const lists = {};
+  /** In the page's language, else in English: Chrome knows Bosnian, but has no words in it. */
   const browser = (code) => {
-    try { names ??= list(tag, 'en'); } catch { /* no such locale */ }
-    try { return (names ??= list('en')).of(code); } catch { return ''; }          // an old browser, or a tag of the page's own
+    for (const l of [tag, 'en']) {
+      try {
+        const word = (lists[l] ??= new Intl.DisplayNames([l, 'en'], { type: 'language', fallback: 'none' })).of(code);
+        if (word) return word;
+      } catch { /* an old browser, no such locale, or a tag of the page's own */ }
+    }
+    return '';
   };
   /** Name of a language: the page's word for it, else the browser's, else what the data says ("sla-pro", "Old High German"). */
   const language = (code) => {

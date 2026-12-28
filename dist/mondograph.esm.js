@@ -652,18 +652,18 @@ function crosses(s, ax, ay, bx, by) {
   return false;
 }
 function linesThrough(lines, outlines2) {
-  const all = outlines2.filter((o2) => Number.isFinite(o2.x + o2.y)), squares = /* @__PURE__ */ new Map(), out = /* @__PURE__ */ new Set();
-  const extent2 = all.reduce((m, o2) => Math.max(m, Math.abs(o2.x) + o2.hw, Math.abs(o2.y) + o2.hh), 0), side = Math.max(64, extent2 / 100), at = (v) => Math.floor(v / side);
-  for (const o2 of all) for (let i = at(o2.x - o2.hw); i <= at(o2.x + o2.hw); i++) for (let j = at(o2.y - o2.hh); j <= at(o2.y + o2.hh); j++) {
+  const all = outlines2.filter((o) => Number.isFinite(o.x + o.y)), squares = /* @__PURE__ */ new Map(), out = /* @__PURE__ */ new Set();
+  const extent2 = all.reduce((m, o) => Math.max(m, Math.abs(o.x) + o.hw, Math.abs(o.y) + o.hh), 0), side = Math.max(64, extent2 / 100), at = (v) => Math.floor(v / side);
+  for (const o of all) for (let i = at(o.x - o.hw); i <= at(o.x + o.hw); i++) for (let j = at(o.y - o.hh); j <= at(o.y + o.hh); j++) {
     const k = i * 1009 + j, had = squares.get(k);
-    if (had) had.push(o2);
-    else squares.set(k, [o2]);
+    if (had) had.push(o);
+    else squares.set(k, [o]);
   }
   const through = ({ from, to, ax, ay, bx, by }) => {
     const x0 = Math.min(ax, bx), x1 = Math.max(ax, bx), y = (x) => ay + (x - ax) * (by - ay) / (bx - ax);
     for (let i = at(x0); i <= at(x1); i++) {
       const p = ax === bx ? ay : y(Math.max(x0, i * side)), q = ax === bx ? by : y(Math.min(x1, (i + 1) * side));
-      for (let j = at(Math.min(p, q)); j <= at(Math.max(p, q)); j++) if (squares.get(i * 1009 + j)?.some((o2) => o2.id !== from && o2.id !== to && crosses(o2, ax, ay, bx, by))) return true;
+      for (let j = at(Math.min(p, q)); j <= at(Math.max(p, q)); j++) if (squares.get(i * 1009 + j)?.some((o) => o.id !== from && o.id !== to && crosses(o, ax, ay, bx, by))) return true;
     }
     return false;
   };
@@ -698,15 +698,15 @@ function outlinePath(ctx, x, y, s, grow = 0) {
 // src/routes.js
 function unionPoint(u, ns) {
   const p = u.ids.map((id) => ns.get(id));
-  if (p.some((o2) => !o2)) return null;
-  const bottom = Math.max(...p.map((o2) => o2.y + o2.hh));
+  if (p.some((o) => !o)) return null;
+  const bottom = Math.max(...p.map((o) => o.y + o.hh));
   if (u.mode === "solo") return { x: p[0].x, y: bottom, bottom };
   if (u.mode === "side") {
     const [l, r] = p[0].x <= p[1].x ? p : [p[1], p[0]];
     return { x: (l.x + l.hw + r.x - r.hw) / 2, y: (l.y + r.y) / 2, bottom, l, r };
   }
   const at = u.at.map((id) => ns.get(id));
-  if (at.some((o2) => !o2)) return null;
+  if (at.some((o) => !o)) return null;
   return { x: (at[0].x + at[1].x) / 2, y: bottom + 8 + 5 * (u.depth ?? 0), bottom };
 }
 function busY(u, up) {
@@ -1271,9 +1271,9 @@ var Grid = class {
   }
   hits(b, ignoreOwner) {
     return this._some(b, (k) => {
-      for (const o2 of this.cells.get(k) ?? []) {
-        if (ignoreOwner != null && o2.owner === ignoreOwner) continue;
-        if (b.x0 < o2.x1 && b.x1 > o2.x0 && b.y0 < o2.y1 && b.y1 > o2.y0) return true;
+      for (const o of this.cells.get(k) ?? []) {
+        if (ignoreOwner != null && o.owner === ignoreOwner) continue;
+        if (b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0) return true;
       }
       return false;
     });
@@ -1299,7 +1299,7 @@ function placeLabels(items, opts) {
     const hw = it.hw ?? it.r, hh = it.hh ?? it.r;
     discs.add({ x0: it.x - hw, y0: it.y - hh, x1: it.x + hw, y1: it.y + hh, owner: it.id });
   }
-  for (const o2 of opts.obstacles ?? []) discs.add(o2);
+  for (const o of opts.obstacles ?? []) discs.add(o);
   const order = items.map((it, i) => ({ it, i })).sort((a, b) => (b.it.fixed ? 1 : 0) - (a.it.fixed ? 1 : 0) || (b.it.priority ?? 0) - (a.it.priority ?? 0) || a.i - b.i);
   const minScale = opts.minScale ?? 0.7;
   for (const { it } of order) {
@@ -1635,8 +1635,8 @@ function clusters(main, outer) {
   });
   return [...out.values()];
 }
-function arrange(data, o2) {
-  const { center, form, open, opened, limit, W, keep } = o2;
+function arrange(data, o) {
+  const { center, form, open, opened, limit, W, keep } = o;
   const side = /* @__PURE__ */ new Map();
   const pos = /* @__PURE__ */ new Map(), cards = /* @__PURE__ */ new Map(), routes = /* @__PURE__ */ new Map(), toggles = [], again = [];
   const S = form === "stack" ? null : columns(form);
@@ -1932,8 +1932,8 @@ function cardFace(node, card, env) {
   const paper = theme.nodeFill ?? "#ffffff", dark = theme.nodeLabel ?? "#22202b", grey = theme.nodeSubLabel ?? "#5b5966";
   const accent = theme.accent ?? theme.centerGlow ?? "#0d9488";
   const fill = hero ? c.heroFill ?? accent : main ? c.mainFill ?? paper : again && theme.nodeFill ? theme.background : c.fill ?? paper;
-  const ink = hero ? c.heroInk ?? inkOn(fill) : main ? c.mainInk ?? dark : dark;
-  const muted = hero ? c.heroMuted ?? ink : main ? c.mainMuted ?? grey : grey;
+  const ink2 = hero ? c.heroInk ?? inkOn(fill) : main ? c.mainInk ?? dark : dark;
+  const muted = hero ? c.heroMuted ?? ink2 : main ? c.mainMuted ?? grey : grey;
   const L = -w / 2, T = -h / 2;
   const danger = theme.danger ?? "#b3261e";
   const label = nameOf(node), drawn = /* @__PURE__ */ new Set();
@@ -1978,7 +1978,7 @@ function cardFace(node, card, env) {
   const right = (big, small, rest, y = 0) => {
     const max = Math.max(w * 0.45, w - rest - 11);
     for (let s = big; share && s >= big - 2; s -= 0.5) {
-      const lines = [{ t: share, size: s, lh: s * 1.25, weight: 700, fill: ink, family: font }];
+      const lines = [{ t: share, size: s, lh: s * 1.25, weight: 700, fill: ink2, family: font }];
       if (small && pct) lines.push({ t: pct, size: small, lh: small * 1.3, weight: 400, fill: muted, family: font });
       const need = Math.max(...lines.map((l) => wide(l.t, l.size, l.weight)));
       if (need > max) continue;
@@ -2008,18 +2008,18 @@ function cardFace(node, card, env) {
       const mx = L + 10 + 18, tx = L + 56, tw = w - 56 - 10;
       ops.push(sign(mx, 0, 36, sex, sx, fill));
       ops.push(text(mx, 14 * 0.35, initials(label), 14, 700, sex === "U" ? sx : inkOn(sx), titleFont, "center"));
-      const name = rows(label, 13.5, 16.5, 700, ink, titleFont, tw, 2);
+      const name = rows(label, 13.5, 16.5, 700, ink2, titleFont, tw, 2);
       const lines = [...name, ...span ? rows(span, 12, 16, 400, muted, font, tw, 1) : []];
       if (name.length === 1 && node.note) lines.push(...rows(node.note, 10.5, 14, 500, muted, font, tw, 1));
       ops.push(...stacked(tx, lines));
     } else if (variant === "compact") {
       const tx = L + 26, tw = w - 26 - 8;
       ops.push(sign(L + 14, 0, 11, sex, sx, fill));
-      const lines = [...rows(label, 12.5, 15, 700, ink, titleFont, tw, 2), ...span ? rows(span, 11.5, 15, 400, muted, font, tw, 1) : []];
+      const lines = [...rows(label, 12.5, 15, 700, ink2, titleFont, tw, 2), ...span ? rows(span, 11.5, 15, 400, muted, font, tw, 1) : []];
       ops.push(...stacked(tx, lines));
     } else {
       ops.push(sign(0, T + 15, 11, sex, sx, fill));
-      const lines = [...rows(label, 12, 14.5, 700, ink, titleFont, w - 8, 3), ...span ? rows(span, 11, 15, 400, muted, font, w - 6, 1) : []];
+      const lines = [...rows(label, 12, 14.5, 700, ink2, titleFont, w - 8, 3), ...span ? rows(span, 11, 15, 400, muted, font, w - 6, 1) : []];
       ops.push(...stacked(0, lines, "center", 9.5));
     }
   } else if (hero) {
@@ -2027,38 +2027,38 @@ function cardFace(node, card, env) {
     const tx = big ? L + 72 : L + 14, tw = w - (big ? 72 : 14) - 12;
     if (big && mark) {
       ops.push({ k: "box", x: L + 14, y: -23, w: 46, h: 46, r: 10, fill: soft("#ffffff", 0.16) });
-      ops.push(icon(mark, L + 37, 0, 30, ink, 1.7));
+      ops.push(icon(mark, L + 37, 0, 30, ink2, 1.7));
     }
     const one = wide(label, 20, 700, titleFont) <= tw;
-    const lines = [...rows(label, one ? 20 : 15.5, one ? 25 : 19, 700, ink, titleFont, tw, one ? 1 : 2)];
+    const lines = [...rows(label, one ? 20 : 15.5, one ? 25 : 19, 700, ink2, titleFont, tw, one ? 1 : 2)];
     if (node.sub) lines.push(...second(node.sub, 12.5, 17, muted, tw));
     if (node.note) lines.push(...second(node.note, 11.5, 15, muted, tw));
     ops.push(...stacked(tx, lines));
   } else if (variant === "narrow") {
     const tw = w - 20, note = about(tw, 11), foot = share ? 17 : 0;
-    const lines = rows(label, 12.5, 15, 700, ink, titleFont, tw, 2);
+    const lines = rows(label, 12.5, 15, 700, ink2, titleFont, tw, 2);
     if (note && (lines.length === 1 || !foot)) lines.push(...second(note, 11, 14, noteInk, tw));
     else if (note) cut = true;
     ops.push(...stacked(L + 10, lines, "left", size == null ? -foot / 2 : -foot / 2 - 3));
     if (share) {
       const y = -T - (size == null ? 14 : 19), x = L + (mark ? 28 : 10), sw = -L - 10 - x;
       if (mark) ops.push(icon(mark, L + 17, y, 14, tone, 2.2));
-      const [part] = rows(share, 12.5, 15, 700, ink, font, sw, 1);
-      ops.push(text(x, y + part.size * 0.35, part.t, part.size, 700, ink, font));
+      const [part] = rows(share, 12.5, 15, 700, ink2, font, sw, 1);
+      ops.push(text(x, y + part.size * 0.35, part.t, part.size, 700, ink2, font));
       if (pct && wide(part.t, part.size, 700) + wide(pct, 11, 400) + 8 <= sw) ops.push(text(-L - 10, y + 12.5 * 0.35, pct, 11, 400, muted, font, "right"));
     }
     bar(-T - 8);
   } else if (variant === "line" && noted && wide(label, 12, 600) + wide(noted, 11, 400) + 10 > w - 21) {
-    ops.push(...stacked(L + 10, [...rows(label, 12, 14.5, again ? 500 : 600, ink, font, w - 20, 1), ...rows(noted, 10.5, 13, 400, noteInk, font, w - 20, 1)]));
+    ops.push(...stacked(L + 10, [...rows(label, 12, 14.5, again ? 500 : 600, ink2, font, w - 20, 1), ...rows(noted, 10.5, 13, 400, noteInk, font, w - 20, 1)]));
   } else if (variant === "line") {
     const lock = card.charged ? 15 : 0, say = share || (tie === "holds" ? "" : about(w * 0.55 - 11, 11));
     const max = Math.max(w * 0.55, w - 21 - lock - wide(label, 12, 600)) - 11;
-    const [part] = say ? rows(say, share ? 12 : 11, 15, share ? 700 : 400, share ? ink : noteInk, font, max, 1) : [];
+    const [part] = say ? rows(say, share ? 12 : 11, 15, share ? 700 : 400, share ? ink2 : noteInk, font, max, 1) : [];
     if (part) ops.push(...stacked(-L - 11, [part], "right"));
     const rw = (part ? wide(part.t, part.size, part.weight) + 10 : 0) + lock;
     const sign2 = mark && w >= 128 && wide(label, 11, 600) <= w - 31 - 11 - rw;
     if (sign2) ops.push(icon(mark, L + 17, 0, 16, tone, 2.1));
-    const tx = L + (sign2 ? 31 : 10), name = rows(label, 12, 15, again ? 500 : 600, ink, font, w - (tx - L) - 11 - rw, 1);
+    const tx = L + (sign2 ? 31 : 10), name = rows(label, 12, 15, again ? 500 : 600, ink2, font, w - (tx - L) - 11 - rw, 1);
     ops.push(...stacked(tx, name));
     if (card.charged && name[0]) ops.push(icon("charge", tx + wide(name[0].t, name[0].size, 600) + 9, -0.5, 13, danger, 2.4));
   } else if (variant === "row" && w >= 140) {
@@ -2068,10 +2068,10 @@ function cardFace(node, card, env) {
     const beside = sw > 0 && sw < Math.max(tw * 0.5, tw - lock - 8 - wide(label, 13, 700, titleFont));
     const low = share && !beside ? share : note;
     if (low !== note && note) cut = true;
-    const name = rows(label, 13, 15.5, 700, ink, titleFont, tw - lock - (beside ? sw + 8 : 0), low ? 1 : 2);
-    const at = stacked(tx, [...name, ...low ? low === share ? rows(share, 12.5, 15, 700, ink, font, tw, 1) : second(note, 11.5, 14.5, noteInk, tw) : []]);
+    const name = rows(label, 13, 15.5, 700, ink2, titleFont, tw - lock - (beside ? sw + 8 : 0), low ? 1 : 2);
+    const at = stacked(tx, [...name, ...low ? low === share ? rows(share, 12.5, 15, 700, ink2, font, tw, 1) : second(note, 11.5, 14.5, noteInk, tw) : []]);
     ops.push(...at);
-    if (beside) ops.push(text(-L - 10, at[0].y, share, 12.5, 700, ink, font, "right"));
+    if (beside) ops.push(text(-L - 10, at[0].y, share, 12.5, 700, ink2, font, "right"));
     else if (share) behind(at[at.length - 1], tw);
     if (lock && name[0]) ops.push(icon("charge", tx + wide(name[0].t, name[0].size, 700, titleFont) + 10, at[0].y - 4.8, 14, danger, 2.3));
   } else {
@@ -2088,9 +2088,9 @@ function cardFace(node, card, env) {
     if (beside && owner && !whole(full - beside.w) && whole(full)) beside = null;
     if (beside) ops.push(...beside.ops);
     const rw = beside?.w ?? 0, tw = full - rw, alone = !!share && !rw, note = about(tw, 11.5);
-    const lines = note && single(label, 13, 15.5, 700, ink, titleFont, tw) || rows(label, 13, 15.5, 700, ink, titleFont, tw, owner ? 2 : note || alone ? 1 : 2);
+    const lines = note && single(label, 13, 15.5, 700, ink2, titleFont, tw) || rows(label, 13, 15.5, 700, ink2, titleFont, tw, owner ? 2 : note || alone ? 1 : 2);
     const name = lines.length;
-    if (alone) lines.push(...rows(share, 13, 15.5, 700, ink, font, tw, 1));
+    if (alone) lines.push(...rows(share, 13, 15.5, 700, ink2, font, tw, 1));
     if (note && lines.length < (h < 56 ? 2 : 3)) lines.push(...second(note, 11.5, 14.5, noteInk, tw));
     else if (note) cut = true;
     const room = h - (owner && size != null ? 14 : 10), high = lines.reduce((s, l) => s + l.lh, 0);
@@ -2106,7 +2106,7 @@ function cardFace(node, card, env) {
     large = wrapText(label, w - 10, h > 80 ? 3 : 2, (s) => env.measure(s, `700 ${fs}px ${titleFont}`));
     if (fs - 1 < least || !large.some((t) => t.endsWith("\u2026"))) break;
   }
-  const far = [...body, ...stacked(0, large.map((t) => ({ t, size: fs, lh: fs * 1.18, weight: 700, fill: ink, family: titleFont })), "center")];
+  const far = [...body, ...stacked(0, large.map((t) => ({ t, size: fs, lh: fs * 1.18, weight: 700, fill: ink2, family: titleFont })), "center")];
   return { ops, far, cut };
 }
 
@@ -2205,18 +2205,16 @@ var WORDS = {
 function resolveStrings(locale, overrides) {
   const tag = String(locale ?? "en").replace(/[.@].*/, "").replace(/_/g, "-");
   const key = tag.toLowerCase().split("-")[0], own = overrides?.language, said = /* @__PURE__ */ new Map();
-  let names;
-  const list = (...locales) => new Intl.DisplayNames(locales, { type: "language", fallback: "none" });
+  const lists = {};
   const browser = (code) => {
-    try {
-      names ?? (names = list(tag, "en"));
-    } catch {
+    for (const l of [tag, "en"]) {
+      try {
+        const word = (lists[l] ?? (lists[l] = new Intl.DisplayNames([l, "en"], { type: "language", fallback: "none" }))).of(code);
+        if (word) return word;
+      } catch {
+      }
     }
-    try {
-      return (names ?? (names = list("en"))).of(code);
-    } catch {
-      return "";
-    }
+    return "";
   };
   const language = (code) => {
     if (!said.has(code)) said.set(code, own?.(code) || (WORDS[key] ?? WORDS.en)[String(code).toLowerCase().split(/[-_]/)[0]] || langTag(code) && browser(langTag(code)) || String(code));
@@ -2309,10 +2307,10 @@ function stack(lines) {
   const rest = total - lines[0].lh;
   let y = -total / 2, z = -rest / 2;
   return lines.map((l, i) => {
-    const o2 = { ...l, y: y + l.lh / 2 + l.size * 0.35, mid: y + l.lh / 2, alone: z + l.lh / 2 + l.size * 0.35 };
+    const o = { ...l, y: y + l.lh / 2 + l.size * 0.35, mid: y + l.lh / 2, alone: z + l.lh / 2 + l.size * 0.35 };
     y += l.lh;
     if (i) z += l.lh;
-    return o2;
+    return o;
   });
 }
 function fitsDisc(lines, r, pad) {
@@ -2326,8 +2324,8 @@ function discLook(node, env) {
   const type = node.type;
   const r = visualRadius(node, isCenter);
   const hero = isCenter && !!theme.centerFill && !OWN.has(type);
-  const ink = hero ? theme.centerInk : theme.nodeLabel ?? INK;
-  const muted = hero ? theme.centerSub ?? ink : theme.nodeSubLabel ?? MUTED;
+  const ink2 = hero ? theme.centerInk : theme.nodeLabel ?? INK;
+  const muted = hero ? theme.centerSub ?? ink2 : theme.nodeSubLabel ?? MUTED;
   const line = (t, size2, weight, fill, italic = false) => {
     const font = lineFont({ italic, weight }, size2, theme);
     return { t, size: size2, weight, fill, italic, lh: size2 * 1.2, font, w: env.measure(t, font) };
@@ -2335,8 +2333,8 @@ function discLook(node, env) {
   const quiet = type === "concept" || type === "element";
   const widen = env.widen || hero;
   let size = widen && !isCenter ? Math.max(12, Math.round(13 * (0.85 + 0.3 * (node.popularity ?? 0.5)) * 2) / 2) : labelFontSize(node, isCenter);
-  let main = line(String(node.label ?? ""), size, quiet ? 500 : 700, ink, quiet);
-  if (widen && isCenter) while (size > 11 && main.w > CENTRE_MAX - 32) main = line(main.t, size -= 0.5, main.weight, ink, quiet);
+  let main = line(String(node.label ?? ""), size, quiet ? 500 : 700, ink2, quiet);
+  if (widen && isCenter) while (size > 11 && main.w > CENTRE_MAX - 32) main = line(main.t, size -= 0.5, main.weight, ink2, quiet);
   const extra = [], most = (isCenter ? CENTRE_MAX : PILL_MAX) - 28, wide = (px) => (t) => env.measure(t, lineFont({ weight: 500 }, px, theme));
   const add = (t, px) => {
     if (t) extra.push(line(widen ? truncateToWidth(t, most, wide(px)) : t, px, 500, muted));
@@ -2371,11 +2369,11 @@ function discLook(node, env) {
   const shaped = type === "surname" || quiet || type === "referent";
   const options = [...extra.map((_, i) => [main, ...extra.slice(0, extra.length - i)]), ...!widen && node.reading && extra[1] ? [[main, extra[1]]] : [], [main]];
   if (!shaped) {
-    for (const o2 of options) {
-      const lines2 = stack(o2);
+    for (const o of options) {
+      const lines2 = stack(o);
       if (fitsDisc(lines2, r, 3)) {
         look.lines = lines2;
-        if (o2.length === options[0].length || !widen) return look;
+        if (o.length === options[0].length || !widen) return look;
         break;
       }
     }
@@ -2386,7 +2384,7 @@ function discLook(node, env) {
     return look;
   }
   const half = extra.length > 1 && node.reading && !isCenter ? 25 : Math.max(17, Math.min(r, isCenter ? 34 : 24));
-  const lines = stack(isCenter ? options[0] : options.find((o2) => o2.reduce((s, l) => s + l.lh, 0) <= 2 * half - 3) ?? [main]);
+  const lines = stack(isCenter ? options[0] : options.find((o) => o.reduce((s, l) => s + l.lh, 0) <= 2 * half - 3) ?? [main]);
   const tall = lines.reduce((s, l) => s + l.lh, 0);
   look.hh = Math.max(shaped ? 14 : half, tall / 2 + 4);
   const text2 = Math.min((isCenter ? CENTRE_MAX : PILL_MAX) - 24, Math.max(...lines.map((l) => l.w))), rr = look.rr = type === "surname" ? Math.min(9, look.hh) : look.hh;
@@ -2438,7 +2436,7 @@ var push = (map, key, v) => {
   if (l) l.push(v);
   else map.set(key, [v]);
 };
-function drawLooks(ctx, items, theme, o2 = {}) {
+function drawLooks(ctx, items, theme, o = {}) {
   const levels = /* @__PURE__ */ new Map();
   for (const it of items) {
     const a = Math.round(it.opacity * it.look.alpha * 20) / 20;
@@ -2448,8 +2446,8 @@ function drawLooks(ctx, items, theme, o2 = {}) {
   ctx.setLineDash([]);
   for (const [alpha, all] of [...levels].sort((a, b) => a[0] - b[0])) {
     ctx.globalAlpha = alpha;
-    const list = !o2.sprite ? all : all.filter(({ look, x, y }) => {
-      const s = o2.sprite(look);
+    const list = !o.sprite ? all : all.filter(({ look, x, y }) => {
+      const s = o.sprite(look);
       if (s) ctx.drawImage(s.canvas, x - s.half, y - s.half, 2 * s.half, 2 * s.half);
       return !s;
     });
@@ -2478,18 +2476,18 @@ function drawLooks(ctx, items, theme, o2 = {}) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
-    drawText(ctx, all, theme, o2);
+    drawText(ctx, all, theme, o);
   }
   ctx.restore();
 }
-function drawText(ctx, list, theme, o2) {
+function drawText(ctx, list, theme, o) {
   const inside2 = /* @__PURE__ */ new Map(), outside = [];
   for (const it of list) {
     const { look, lp, x, y } = it;
-    if (!look.lines || o2.noText?.(it)) continue;
+    if (!look.lines || o.noText?.(it)) continue;
     const out = look.below || lp && !lp.inside && !lp.hidden;
     look.lines.forEach((l, i) => {
-      if (i && o2.noSub) return;
+      if (i && o.noSub) return;
       const size = !i && lp?.size ? lp.size : l.size, font = size === l.size ? l.font : lineFont(l, size, theme);
       if (i) {
         push(inside2, font, [l.t, x, y + (out || lp?.hidden ? l.alone : l.y), l.fill]);
@@ -2726,41 +2724,43 @@ function escapeXml(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
 }
 var f = (v) => Math.round(v * 10) / 10;
-var o = (v) => Math.round(v * 100) / 100;
 function sceneToSVG(scene) {
   const out = [];
   const font = escapeXml(scene.font ?? "sans-serif");
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${f(scene.W)}" height="${f(scene.H)}" viewBox="${f(scene.vx ?? 0)} ${f(scene.vy ?? 0)} ${f(scene.W)} ${f(scene.H)}" font-family="${font}">`);
-  out.push(`<rect x="${f(scene.vx ?? 0)}" y="${f(scene.vy ?? 0)}" width="${f(scene.W)}" height="${f(scene.H)}" fill="${escapeXml(scene.background)}"/>`);
+  out.push(`<rect x="${f(scene.vx ?? 0)}" y="${f(scene.vy ?? 0)}" width="${f(scene.W)}" height="${f(scene.H)}" ${ink("fill", scene.background)}/>`);
   out.push('<g class="mg-hulls">');
   for (const h of scene.hulls ?? []) {
-    out.push(`<path d="${h.d}" fill="${escapeXml(h.color)}" fill-opacity="${o(h.alpha)}" fill-rule="evenodd" stroke="${escapeXml(h.color)}" stroke-opacity="${o(Math.min(1, h.alpha * 3))}" stroke-width="1"/>`);
-    if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" fill="${escapeXml(h.color)}"${h.labelAlpha < 1 ? ` fill-opacity="${o(h.labelAlpha)}"` : ""}>${escapeXml(h.label)}</text>`);
+    out.push(`<path d="${h.d}" ${ink("fill", h.color, h.alpha)} fill-rule="evenodd" ${ink("stroke", h.color, Math.min(1, h.alpha * 3))} stroke-width="1"/>`);
+    if (h.label) out.push(`<text x="${f(h.lx)}" y="${f(h.ly - 4)}" text-anchor="middle" font-size="11" font-weight="600" ${ink("fill", h.color, h.labelAlpha)}>${escapeXml(h.label)}</text>`);
   }
   out.push("</g>");
   const words = [];
   out.push('<g class="mg-edges">');
   for (const e of scene.edges ?? []) {
     const dash = e.dash && e.dash.length ? ` stroke-dasharray="${e.dash.join(" ")}"` : "";
-    const pen = `stroke="${escapeXml(e.stroke)}" stroke-width="${f(e.width)}" stroke-opacity="${o(e.alpha ?? 1)}"${dash}`;
+    const pen = `${ink("stroke", e.stroke, e.alpha)} stroke-width="${f(e.width)}"${dash}`;
     if (e.d) out.push(`<path d="${e.d}" fill="none" ${pen}/>`);
     else out.push(`<line x1="${f(e.x1)}" y1="${f(e.y1)}" x2="${f(e.x2)}" y2="${f(e.y2)}" ${pen}/>`);
     const ux = e.ux ?? (e.x2 - e.x1) / (Math.hypot(e.x2 - e.x1, e.y2 - e.y1) || 1), uy = e.uy ?? (e.y2 - e.y1) / (Math.hypot(e.x2 - e.x1, e.y2 - e.y1) || 1);
     if (e.arrow) {
       const a = Math.atan2(uy, ux), s = 7;
       const p = (dx, dy) => `${f(e.x2 + dx * Math.cos(a) - dy * Math.sin(a))},${f(e.y2 + dx * Math.sin(a) + dy * Math.cos(a))}`;
-      out.push(`<polygon points="${p(0, 0)} ${p(-s, s / 2)} ${p(-s, -s / 2)}" fill="${escapeXml(e.stroke)}" fill-opacity="${o(e.alpha ?? 1)}"/>`);
+      out.push(`<polygon points="${p(0, 0)} ${p(-s, s / 2)} ${p(-s, -s / 2)}" ${ink("fill", e.stroke, e.alpha)}/>`);
     }
     const mx = e.mx ?? (e.x1 + e.x2) / 2, my = e.my ?? (e.y1 + e.y2) / 2;
     if (e.strike) {
       const px = -uy * 6, py = ux * 6;
-      out.push(`<line x1="${f(mx + px)}" y1="${f(my + py)}" x2="${f(mx - px)}" y2="${f(my - py)}" stroke="${escapeXml(e.stroke)}" stroke-width="1.6"/>`);
+      out.push(`<line x1="${f(mx + px)}" y1="${f(my + py)}" x2="${f(mx - px)}" y2="${f(my - py)}" ${ink("stroke", e.stroke)} stroke-width="1.6"/>`);
     }
     if (e.uncertain) {
-      out.push(`<circle cx="${f(mx)}" cy="${f(my)}" r="6.5" fill="${escapeXml(scene.background)}" stroke="${escapeXml(e.stroke)}"/>`);
-      out.push(`<text x="${f(mx)}" y="${f(my + 3)}" text-anchor="middle" font-size="9" font-weight="700" fill="${escapeXml(e.stroke)}">?</text>`);
+      out.push(`<circle cx="${f(mx)}" cy="${f(my)}" r="6.5" ${ink("fill", scene.background)} ${ink("stroke", e.stroke)}/>`);
+      out.push(`<text x="${f(mx)}" y="${f(my + 3)}" text-anchor="middle" font-size="9" font-weight="700" ${ink("fill", e.stroke)}>?</text>`);
     }
-    if (e.label) words.push(`<text x="${f(mx)}" y="${f(my - 8)}" text-anchor="middle" font-size="11" font-weight="600" stroke="${escapeXml(scene.background)}" stroke-width="4" stroke-linejoin="round" paint-order="stroke" fill="${escapeXml(scene.ink)}">${escapeXml(e.label)}</text>`);
+    if (e.label) {
+      if (e.labelW) words.push(`<rect x="${f(mx - e.labelW / 2)}" y="${f(my - 26)}" width="${f(e.labelW)}" height="20" rx="10" ${ink("fill", scene.plate ?? scene.background)} ${ink("stroke", scene.accent)}/>`);
+      words.push(`<text x="${f(mx)}" y="${f(my - 12)}" text-anchor="middle" font-size="11" font-weight="600" ${ink("fill", scene.ink)}>${escapeXml(e.label)}</text>`);
+    }
   }
   out.push("</g>");
   out.push('<g class="mg-nodes">');
@@ -2772,28 +2772,28 @@ function sceneToSVG(scene) {
     }
     out.push(`<g data-id="${escapeXml(n2.id)}"${op}>`);
     if (n2.shape === "pill") {
-      out.push(`<rect x="${f(n2.x - n2.w / 2)}" y="${f(n2.y - n2.h / 2)}" width="${f(n2.w)}" height="${f(n2.h)}" rx="${f(n2.h / 2)}" fill="${escapeXml(n2.fill)}" stroke="${escapeXml(n2.stroke)}" stroke-width="${f(n2.strokeWidth ?? 1.4)}"/>`);
+      out.push(`<rect x="${f(n2.x - n2.w / 2)}" y="${f(n2.y - n2.h / 2)}" width="${f(n2.w)}" height="${f(n2.h)}" rx="${f(n2.h / 2)}" ${ink("fill", n2.fill)} ${ink("stroke", n2.stroke)} stroke-width="${f(n2.strokeWidth ?? 1.4)}"/>`);
     } else {
-      out.push(`<circle cx="${f(n2.x)}" cy="${f(n2.y)}" r="${f(n2.r)}" fill="${escapeXml(n2.fill)}" stroke="${escapeXml(n2.stroke)}" stroke-width="${f(n2.strokeWidth ?? 1.6)}"/>`);
+      out.push(`<circle cx="${f(n2.x)}" cy="${f(n2.y)}" r="${f(n2.r)}" ${ink("fill", n2.fill)} ${ink("stroke", n2.stroke)} stroke-width="${f(n2.strokeWidth ?? 1.6)}"/>`);
     }
     if (n2.label) {
-      out.push(`<text x="${f(n2.labelX ?? n2.x)}" y="${f(n2.labelY ?? n2.y)}" text-anchor="middle" dominant-baseline="middle" font-size="${f(n2.labelSize ?? 12)}" font-weight="700" fill="${escapeXml(n2.ink)}">${escapeXml(n2.label)}</text>`);
+      out.push(`<text x="${f(n2.labelX ?? n2.x)}" y="${f(n2.labelY ?? n2.y)}" text-anchor="middle" dominant-baseline="middle" font-size="${f(n2.labelSize ?? 12)}" font-weight="700" ${ink("fill", n2.ink)}>${escapeXml(n2.label)}</text>`);
     }
     if (n2.sub) {
-      out.push(`<text x="${f(n2.x)}" y="${f(n2.subY ?? n2.y + 11)}" text-anchor="middle" dominant-baseline="middle" font-size="7" font-weight="500" fill="${escapeXml(n2.subInk ?? n2.ink)}">${escapeXml(n2.sub)}</text>`);
+      out.push(`<text x="${f(n2.x)}" y="${f(n2.subY ?? n2.y + 11)}" text-anchor="middle" dominant-baseline="middle" font-size="7" font-weight="500" ${ink("fill", n2.subInk ?? n2.ink)}>${escapeXml(n2.sub)}</text>`);
     }
     out.push("</g>");
   }
   out.push("</g>");
   if (scene.captions?.length) {
     out.push('<g class="mg-captions">');
-    for (const c of scene.captions) out.push(`<text x="${f(c.x)}" y="${f(c.y + 4)}" text-anchor="middle" font-size="11.5" font-weight="700" fill="${escapeXml(c.fill)}"${c.alpha < 1 ? ` fill-opacity="${o(c.alpha)}"` : ""}>${escapeXml(c.t)}</text>`);
+    for (const c of scene.captions) out.push(`<text x="${f(c.x)}" y="${f(c.y + 4)}" text-anchor="middle" font-size="11.5" font-weight="700" ${ink("fill", c.fill, c.alpha)}>${escapeXml(c.t)}</text>`);
     out.push("</g>");
   }
   out.push('<g class="mg-chips">');
   for (const c of scene.chips ?? []) {
-    out.push(`<rect x="${f(c.x)}" y="${f(c.y)}" width="${f(c.w)}" height="${f(c.h)}" rx="${f(c.h / 2)}" fill="${escapeXml(c.fill)}" stroke="${escapeXml(c.stroke)}" stroke-width="0.9"/>`);
-    out.push(`<text x="${f(c.x + c.w / 2)}" y="${f(c.y + c.h / 2)}" text-anchor="middle" dominant-baseline="middle" font-size="${c.size ?? 9}" font-weight="500" fill="${escapeXml(c.ink)}">${escapeXml(c.label)}</text>`);
+    out.push(`<rect x="${f(c.x)}" y="${f(c.y)}" width="${f(c.w)}" height="${f(c.h)}" rx="${f(c.h / 2)}" ${ink("fill", c.fill)} ${ink("stroke", c.stroke)} stroke-width="0.9"/>`);
+    out.push(`<text x="${f(c.x + c.w / 2)}" y="${f(c.y + c.h / 2)}" text-anchor="middle" dominant-baseline="middle" font-size="${c.size ?? 9}" font-weight="500" ${ink("fill", c.ink)}>${escapeXml(c.label)}</text>`);
   }
   out.push("</g>");
   out.push(...words, "</svg>");
@@ -2812,43 +2812,43 @@ function paintOps(ctx, ops) {
   let font = "";
   ctx.setLineDash([]);
   ctx.textBaseline = "alphabetic";
-  for (const o2 of ops) {
-    if (o2.k === "box") {
+  for (const o of ops) {
+    if (o.k === "box") {
       ctx.beginPath();
-      roundRectPath(ctx, o2.x, o2.y, o2.w, o2.h, o2.r ?? 0);
-      if (o2.fill) {
-        ctx.fillStyle = o2.fill;
+      roundRectPath(ctx, o.x, o.y, o.w, o.h, o.r ?? 0);
+      if (o.fill) {
+        ctx.fillStyle = o.fill;
         ctx.fill();
       }
-      if (o2.stroke && o2.lw !== 0) {
-        ctx.strokeStyle = o2.stroke;
-        ctx.lineWidth = o2.lw ?? 1;
-        if (o2.dash) ctx.setLineDash(o2.dash);
+      if (o.stroke && o.lw !== 0) {
+        ctx.strokeStyle = o.stroke;
+        ctx.lineWidth = o.lw ?? 1;
+        if (o.dash) ctx.setLineDash(o.dash);
         ctx.stroke();
-        if (o2.dash) ctx.setLineDash([]);
+        if (o.dash) ctx.setLineDash([]);
       }
-    } else if (o2.k === "text") {
-      const f2 = o2.f ?? (o2.f = `${o2.italic ? "italic " : ""}${o2.weight ?? 400} ${o2.size}px ${o2.family}`);
+    } else if (o.k === "text") {
+      const f2 = o.f ?? (o.f = `${o.italic ? "italic " : ""}${o.weight ?? 400} ${o.size}px ${o.family}`);
       if (f2 !== font) {
         ctx.font = f2;
         font = f2;
       }
-      ctx.fillStyle = o2.fill;
-      ctx.textAlign = o2.align ?? "left";
-      ctx.fillText(o2.t, o2.x, o2.y);
-    } else if (o2.k === "path") {
-      const p = path2d(o2.d);
+      ctx.fillStyle = o.fill;
+      ctx.textAlign = o.align ?? "left";
+      ctx.fillText(o.t, o.x, o.y);
+    } else if (o.k === "path") {
+      const p = path2d(o.d);
       if (!p) continue;
       ctx.save();
-      ctx.translate(o2.x, o2.y);
-      ctx.scale(o2.s ?? 1, o2.s ?? 1);
-      if (o2.fill) {
-        ctx.fillStyle = o2.fill;
+      ctx.translate(o.x, o.y);
+      ctx.scale(o.s ?? 1, o.s ?? 1);
+      if (o.fill) {
+        ctx.fillStyle = o.fill;
         ctx.fill(p);
       }
-      if (o2.stroke) {
-        ctx.strokeStyle = o2.stroke;
-        ctx.lineWidth = o2.lw ?? 1.8;
+      if (o.stroke) {
+        ctx.strokeStyle = o.stroke;
+        ctx.lineWidth = o.lw ?? 1.8;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
         ctx.stroke(p);
@@ -2859,13 +2859,19 @@ function paintOps(ctx, ops) {
 }
 var n = (v) => Math.round(v * 100) / 100;
 var ANCHOR = { center: "middle", right: "end" };
+function ink(kind, c, alpha) {
+  if (c === "transparent") return `${kind}="none"`;
+  const hex = /^(#[\da-f]{6})([\da-f]{2})$/i.exec(c), rgba = /^rgba\(((?:[\d.%\s]+,){2}[\d.%\s]+)(?:,\s*([\d.]+)\s*)?\)$/i.exec(c);
+  const all = Math.round(1e3 * (alpha ?? 1) * (hex ? parseInt(hex[2], 16) / 255 : rgba?.[2] ?? 1)) / 1e3;
+  return `${kind}="${hex?.[1] ?? (rgba ? `rgb(${rgba[1]})` : escapeXml(c))}"${all < 1 ? ` ${kind}-opacity="${all}"` : ""}`;
+}
 function opsToSVG(ops) {
-  return ops.map((o2) => {
-    const paint = `fill="${o2.fill ? escapeXml(o2.fill) : "none"}"` + (o2.stroke && o2.lw !== 0 ? ` stroke="${escapeXml(o2.stroke)}" stroke-width="${n(o2.lw ?? 1)}"${o2.dash ? ` stroke-dasharray="${o2.dash.join(" ")}"` : ""}` : "");
-    if (o2.k === "box") return `<rect x="${n(o2.x)}" y="${n(o2.y)}" width="${n(o2.w)}" height="${n(o2.h)}" rx="${n(Math.min(o2.r ?? 0, o2.w / 2, o2.h / 2))}" ${paint}/>`;
-    if (o2.k === "path") return `<path d="${o2.d}" transform="translate(${n(o2.x)} ${n(o2.y)}) scale(${n(o2.s ?? 1)})" stroke-linecap="round" stroke-linejoin="round" ${paint}/>`;
-    const anchor = ANCHOR[o2.align] ? ` text-anchor="${ANCHOR[o2.align]}"` : "";
-    return `<text x="${n(o2.x)}" y="${n(o2.y)}"${anchor} font-size="${n(o2.size)}" font-weight="${o2.weight ?? 400}"${o2.italic ? ' font-style="italic"' : ""} font-family="${escapeXml(o2.family)}" fill="${escapeXml(o2.fill)}">${escapeXml(o2.t)}</text>`;
+  return ops.map((o) => {
+    const paint = (o.fill ? ink("fill", o.fill) : 'fill="none"') + (o.stroke && o.lw !== 0 ? ` ${ink("stroke", o.stroke)} stroke-width="${n(o.lw ?? 1)}"${o.dash ? ` stroke-dasharray="${o.dash.join(" ")}"` : ""}` : "");
+    if (o.k === "box") return `<rect x="${n(o.x)}" y="${n(o.y)}" width="${n(o.w)}" height="${n(o.h)}" rx="${n(Math.min(o.r ?? 0, o.w / 2, o.h / 2))}" ${paint}/>`;
+    if (o.k === "path") return `<path d="${o.d}" transform="translate(${n(o.x)} ${n(o.y)}) scale(${n(o.s ?? 1)})" stroke-linecap="round" stroke-linejoin="round" ${paint}/>`;
+    const anchor = ANCHOR[o.align] ? ` text-anchor="${ANCHOR[o.align]}"` : "";
+    return `<text x="${n(o.x)}" y="${n(o.y)}"${anchor} font-size="${n(o.size)}" font-weight="${o.weight ?? 400}"${o.italic ? ' font-style="italic"' : ""} font-family="${escapeXml(o.family)}" ${ink("fill", o.fill)}>${escapeXml(o.t)}</text>`;
   }).join("");
 }
 
@@ -3013,7 +3019,7 @@ function drawChipBatch(ctx, boxes, theme) {
 function convexHull(points2) {
   const pts = points2.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
   if (pts.length <= 2) return pts;
-  const cross = (o2, a, b) => (a[0] - o2[0]) * (b[1] - o2[1]) - (a[1] - o2[1]) * (b[0] - o2[0]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
   const lower = [];
   for (const p of pts) {
     while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
@@ -3040,9 +3046,9 @@ function hullPolygon(circles, pad = 12, samples = 12) {
   }
   return convexHull(pts);
 }
-function outlineCircles(o2) {
-  const ix = o2.hw - o2.rr, iy = o2.hh - o2.rr, out = [];
-  for (const sx of ix > 0.5 ? [-1, 1] : [0]) for (const sy of iy > 0.5 ? [-1, 1] : [0]) out.push({ x: o2.x + sx * ix, y: o2.y + sy * iy, r: o2.rr });
+function outlineCircles(o) {
+  const ix = o.hw - o.rr, iy = o.hh - o.rr, out = [];
+  for (const sx of ix > 0.5 ? [-1, 1] : [0]) for (const sy of iy > 0.5 ? [-1, 1] : [0]) out.push({ x: o.x + sx * ix, y: o.y + sy * iy, r: o.rr });
   return out;
 }
 var CLEAR = 5;
@@ -3067,35 +3073,35 @@ function groupAreas(own, others, pad = 12, tight = false, mates = []) {
     x1 = Math.max(x1, x);
     y1 = Math.max(y1, y);
   }
-  const reaches = (o2) => {
-    if (o2.x + o2.hw < x0 - CLEAR || o2.x - o2.hw > x1 + CLEAR || o2.y + o2.hh < y0 - CLEAR || o2.y - o2.hh > y1 + CLEAR) return false;
+  const reaches = (o) => {
+    if (o.x + o.hw < x0 - CLEAR || o.x - o.hw > x1 + CLEAR || o.y + o.hh < y0 - CLEAR || o.y - o.hh > y1 + CLEAR) return false;
     for (let s = 0; s < sides.length; s += 4) {
       const ux = sides[s + 2], uy = sides[s + 3];
-      if (ux * (o2.y - sides[s + 1]) - uy * (o2.x - sides[s]) + Math.abs(uy) * (o2.hw - o2.rr) + Math.abs(ux) * (o2.hh - o2.rr) + o2.rr < -CLEAR) return false;
+      if (ux * (o.y - sides[s + 1]) - uy * (o.x - sides[s]) + Math.abs(uy) * (o.hw - o.rr) + Math.abs(ux) * (o.hh - o.rr) + o.rr < -CLEAR) return false;
     }
     return true;
   };
   const strangers = others.filter(reaches), among = strangers.concat(mates.filter(reaches));
   if (!among.length) return [{ own, rings: [poly] }];
-  const size = (x1 - x0) * (y1 - y0), least = own.reduce((m, o2) => Math.min(m, o2.hw, o2.hh), Infinity) + pad;
+  const size = (x1 - x0) * (y1 - y0), least = own.reduce((m, o) => Math.min(m, o.hw, o.hh), Infinity) + pad;
   const cell = Math.max(2, Math.sqrt(size / 1e6), Math.min(1.2 * least, Math.max(5, Math.min(10, Math.sqrt(size / 5e3)))));
   const left = x0 - 1.5 * cell, top = y0 - 1.5 * cell, w = Math.ceil((x1 - left) / cell) + 3, h = Math.ceil((y1 - top) / cell) + 3;
   const member = new Float32Array(w * h).fill(FAR), other = new Float32Array(w * h).fill(FAR), edge = new Float32Array(w * h).fill(FAR);
   const crowd = tight || strangers.length > 2 * own.length;
-  const near = (o2, r, nearest, line) => {
-    const i0 = Math.max(0, Math.floor((o2.x - o2.hw - r - left) / cell)), i1 = Math.min(w - 1, Math.ceil((o2.x + o2.hw + r - left) / cell));
-    const j0 = Math.max(0, Math.floor((o2.y - o2.hh - r - top) / cell)), j1 = Math.min(h - 1, Math.ceil((o2.y + o2.hh + r - top) / cell));
+  const near = (o, r, nearest, line) => {
+    const i0 = Math.max(0, Math.floor((o.x - o.hw - r - left) / cell)), i1 = Math.min(w - 1, Math.ceil((o.x + o.hw + r - left) / cell));
+    const j0 = Math.max(0, Math.floor((o.y - o.hh - r - top) / cell)), j1 = Math.min(h - 1, Math.ceil((o.y + o.hh + r - top) / cell));
     for (let j = j0; j <= j1; j++) {
-      const dy = Math.abs(top + j * cell - o2.y) - o2.hh + o2.rr;
+      const dy = Math.abs(top + j * cell - o.y) - o.hh + o.rr;
       for (let i = i0, k = j * w + i0; i <= i1; i++, k++) {
-        const dx = Math.abs(left + i * cell - o2.x) - o2.hw + o2.rr, d = (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o2.rr;
+        const dx = Math.abs(left + i * cell - o.x) - o.hw + o.rr, d = (dx > 0 && dy > 0 ? Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy)) - o.rr;
         if (d < nearest[k]) nearest[k] = d;
         if (line) line[k] = soft2(line[k], d - CLEAR, ROUND);
       }
     }
   };
-  for (const o2 of among) near(o2, CLEAR + ROUND, other, edge);
-  for (const o2 of own) near(o2, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, member);
+  for (const o of among) near(o, CLEAR + ROUND, other, edge);
+  for (const o of own) near(o, Math.max(pad + CLEAR, crowd ? REACH : 0) + ROUND, member);
   const from = new Float32Array(h).fill(-Infinity), to = new Float32Array(h).fill(Infinity);
   for (let j = 0; j < h; j++) for (let s = 0; s < sides.length; s += 4) {
     const uy = sides[s + 3], c = sides[s + 2] * (top + j * cell - sides[s + 1]) + uy * sides[s] - ROUND;
@@ -3112,15 +3118,15 @@ function groupAreas(own, others, pad = 12, tight = false, mates = []) {
   };
   const D = new Float32Array(w * h).fill(NaN), part = new Int32Array(w * h), todo = new Int32Array(w * h), parts = [];
   const at = (k) => D[k] === D[k] ? D[k] : D[k] = depth(k);
-  for (const o2 of own) {
-    const k = Math.floor((o2.y - top) / cell) * w + Math.floor((o2.x - left) / cell);
+  for (const o of own) {
+    const k = Math.floor((o.y - top) / cell) * w + Math.floor((o.x - left) / cell);
     const start = [k, k + 1, k + w, k + w + 1].reduce((a, b) => at(b) > at(a) ? b : a);
     if (at(start) <= 0) continue;
     if (part[start]) {
-      parts[part[start] - 1].push(o2);
+      parts[part[start] - 1].push(o);
       continue;
     }
-    const p = parts.push([o2]);
+    const p = parts.push([o]);
     let n3 = 0;
     const go = (c) => {
       if (!part[c] && at(c) > 0) {
@@ -3731,15 +3737,15 @@ var Renderer = class {
       if (!s) continue;
       live.add(n2.id);
       const look = this.lookOf(n2);
-      let o2 = ns.get(n2.id);
-      if (!o2) ns.set(n2.id, o2 = { x: 0, y: 0, opacity: 1 });
-      o2.x = s.x;
-      o2.y = s.y;
-      o2.opacity = Math.max(0, Math.min(1, s.opacity)) * (this.nodeAlpha ? this.nodeAlpha(n2.id) : 1);
-      o2.hw = look.hw;
-      o2.hh = look.hh;
-      o2.rr = look.rr;
-      o2.visualRadius = look.r ?? Math.max(look.hw, look.hh);
+      let o = ns.get(n2.id);
+      if (!o) ns.set(n2.id, o = { x: 0, y: 0, opacity: 1 });
+      o.x = s.x;
+      o.y = s.y;
+      o.opacity = Math.max(0, Math.min(1, s.opacity)) * (this.nodeAlpha ? this.nodeAlpha(n2.id) : 1);
+      o.hw = look.hw;
+      o.hh = look.hh;
+      o.rr = look.rr;
+      o.visualRadius = look.r ?? Math.max(look.hw, look.hh);
     }
     for (const id of ns.keys()) if (!live.has(id)) ns.delete(id);
     const styles = this._styleMap();
@@ -3779,10 +3785,10 @@ var Renderer = class {
     if (on) {
       for (const n2 of this.nodes) {
         if (!this._chipsVisibleFor(n2)) continue;
-        const o2 = this.nodeState.get(n2.id);
-        if (!o2 || o2.opacity < 0.3) continue;
+        const o = this.nodeState.get(n2.id);
+        if (!o || o.opacity < 0.3) continue;
         for (const b of this.chipOffsets(n2)) {
-          out.push({ nodeId: n2.id, chip: b.chip, x: o2.x + b.x, y: o2.y + b.y, w: b.w, h: b.h, opacity: o2.opacity });
+          out.push({ nodeId: n2.id, chip: b.chip, x: o.x + b.x, y: o.y + b.y, w: b.w, h: b.h, opacity: o.opacity });
         }
       }
     }
@@ -3803,10 +3809,10 @@ var Renderer = class {
       b.y1 = Math.max(b.y1, y1);
     };
     for (const n2 of this.nodes) {
-      const o2 = this.nodeState.get(n2.id);
-      if (!o2 || o2.opacity < 0.01) continue;
+      const o = this.nodeState.get(n2.id);
+      if (!o || o.opacity < 0.01) continue;
       const side = sideOf(this.lookOf(n2));
-      add(o2.x - side, o2.y - o2.hh - 26, o2.x + side, o2.y + o2.hh + 26);
+      add(o.x - side, o.y - o.hh - 26, o.x + side, o.y + o.hh + 26);
     }
     for (const c of this.chipBoxes) add(c.x - 4, c.y - 4, c.x + c.w + 4, c.y + c.h + 4);
     for (const c of this.captions) add(c.x - c.hw - 4, c.y - c.hh - 4, c.x + c.hw + 4, c.y + c.hh + 4);
@@ -4088,9 +4094,9 @@ var Renderer = class {
     for (const g of this.groups || []) {
       let alpha = 0, far = 0;
       for (const id of g.members || []) {
-        const o2 = this.nodeState.get(id), s = this.springNodes.get(id);
-        if (!o2 || !s || Math.max(o2.opacity, s.targetOpacity) < 0.05) continue;
-        alpha = Math.max(alpha, o2.opacity);
+        const o = this.nodeState.get(id), s = this.springNodes.get(id);
+        if (!o || !s || Math.max(o.opacity, s.targetOpacity) < 0.05) continue;
+        alpha = Math.max(alpha, o.opacity);
         far = Math.max(far, Math.hypot(s.x - s.targetX, 3 * s.vx), Math.hypot(s.y - s.targetY, 3 * s.vy));
       }
       alpha *= Math.max(0, Math.min(1, (40 - far) / 32));
@@ -4139,7 +4145,7 @@ var Renderer = class {
         if (is) own.push(boxes[0]);
         else if (is === false) others.push(...boxes);
       }
-      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own: own2, rings: rings2 }) => ({ own: new Set(own2.map((o2) => o2.id)), rings: rings2, curves: rings2.map(roundCorners), at: null })));
+      of.set(g.id, groupAreas(own, others, g.padding ?? 12).map(({ own: own2, rings: rings2 }) => ({ own: new Set(own2.map((o) => o.id)), rings: rings2, curves: rings2.map(roundCorners), at: null })));
     }
     if (steps-- < 1) return null;
     const spots = this.groups.flatMap((g) => g.label ? of.get(g.id).map((area, rank) => ({ g, area, rank, box: extent(area.rings[0]) })) : []).sort((a, b) => a.rank - b.rank);
@@ -4160,9 +4166,9 @@ var Renderer = class {
       const text2 = { x0: x - hw, y0: y, x1: x + hw, y1: y };
       if (spots.some((s) => s.g !== g && hits(s.box, text2) && [-hw, 0, hw].some((dx) => inside(s.area.rings[0], x + dx, y)))) r += 4;
       if (r > most) return Infinity;
-      for (const { boxes: [o2] } of nodes) {
-        const d = Math.hypot(Math.max(0, Math.abs(x - o2.x) - hw - o2.hw + o2.rr), Math.max(0, Math.abs(y - o2.y) - 7 - o2.hh + o2.rr)) - o2.rr;
-        if (area.own.has(o2.id)) mine = Math.min(mine, d);
+      for (const { boxes: [o] } of nodes) {
+        const d = Math.hypot(Math.max(0, Math.abs(x - o.x) - hw - o.hw + o.rr), Math.max(0, Math.abs(y - o.y) - 7 - o.hh + o.rr)) - o.rr;
+        if (area.own.has(o.id)) mine = Math.min(mine, d);
         else other = Math.min(other, d);
       }
       if (mine > other) r += 1;
@@ -4257,8 +4263,8 @@ var Renderer = class {
       return lines.some(({ ends, pts }) => !ends.includes(id) && pts.some(([x, y], i) => i > 0 && crosses(box, ...pts[i - 1], x, y)));
     };
     const over = new Set(this.nodes.filter((n2) => {
-      const o2 = this.nodeState.get(n2.id);
-      return o2 && o2.opacity >= 0.5 && met(o2, n2.id);
+      const o = this.nodeState.get(n2.id);
+      return o && o.opacity >= 0.5 && met(o, n2.id);
     }).map((n2) => n2.id));
     if (over.size) this._drawNodes(ctx, this.viewRect(), lod, over);
     this._drawCaptions(ctx, (c) => !(this.captionAlpha?.(c.family) < 0.5) && met(c));
@@ -4271,11 +4277,11 @@ var Renderer = class {
     const names = [], rest = [];
     let centre = null;
     for (const node of this.nodes) {
-      const o2 = this.nodeState.get(node.id);
-      if (!o2 || o2.opacity < 0.01 || only && !only.has(node.id)) continue;
+      const o = this.nodeState.get(node.id);
+      if (!o || o.opacity < 0.01 || only && !only.has(node.id)) continue;
       const look = this.lookOf(node), lp = this.labelPlacement.get(node.id) ?? null, side = sideOf(look, lp);
-      if (!hits({ x0: o2.x - side, y0: o2.y - o2.hh - 40, x1: o2.x + side, y1: o2.y + o2.hh + 40 }, clip)) continue;
-      const it = { node, look, x: o2.x, y: o2.y, opacity: o2.opacity, lp };
+      if (!hits({ x0: o.x - side, y0: o.y - o.hh - 40, x1: o.x + side, y1: o.y + o.hh + 40 }, clip)) continue;
+      const it = { node, look, x: o.x, y: o.y, opacity: o.opacity, lp };
       if (node.id === this.centerId) centre = it;
       else if (it.look.kind === "disc" || it.look.kind === "stub") names.push(it);
       else rest.push(it);
@@ -4351,15 +4357,15 @@ var Renderer = class {
     ctx.restore();
   }
   _ring(ctx, id, extra, color, alpha, width) {
-    const o2 = this.nodeState.get(id);
-    if (!o2 || o2.opacity < 0.01) return;
+    const o = this.nodeState.get(id);
+    if (!o || o.opacity < 0.01) return;
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
     ctx.setLineDash([]);
     ctx.beginPath();
-    outlinePath(ctx, o2.x, o2.y, o2, extra);
+    outlinePath(ctx, o.x, o.y, o, extra);
     ctx.stroke();
     ctx.restore();
   }
@@ -4424,14 +4430,14 @@ var Renderer = class {
     }
   }
   /** A resolved, renderer-independent description of the graph at rest (for SVG export). */
-  snapshotScene(o2) {
-    return this._atRest(() => this._snapshot(o2));
+  snapshotScene(o) {
+    return this._atRest(() => this._snapshot(o));
   }
   _snapshot({ fit = true, margin = 24 } = {}) {
     this._updateGeometry();
     const theme = this.theme;
     const styles = this._styleMap();
-    const ink = theme.nodeLabel ?? "#22202b";
+    const ink2 = theme.nodeLabel ?? "#22202b";
     const scene = {
       W: this.W,
       H: this.H,
@@ -4439,7 +4445,9 @@ var Renderer = class {
       vy: 0,
       background: theme.background,
       font: theme.font,
-      ink,
+      ink: ink2,
+      plate: theme.labelBackground ?? theme.background,
+      accent: theme.accent ?? theme.centerGlow,
       hulls: [],
       edges: [],
       nodes: [],
@@ -4480,26 +4488,30 @@ var Renderer = class {
         ux: g.ux,
         uy: g.uy,
         d: g.pts ? pathD(g.pts, g.smooth ? 0 : 7) : void 0,
-        stroke: active.has(e.id) ? theme.accent ?? st.stroke : st.stroke,
-        width: st.width,
         dash: st.dash,
-        alpha,
         arrow: st.arrow,
         strike: st.strike,
         uncertain: st.uncertain,
-        label: active.has(e.id) ? e.label : void 0
+        ...active.has(e.id) ? {
+          stroke: scene.accent ?? st.stroke,
+          width: st.width + 1.6,
+          alpha: Math.max(alpha, 0.95),
+          // as drawEdges and drawEdgeLabel have it
+          label: e.label,
+          labelW: e.label ? this.measure(String(e.label), `600 11px ${theme.font}`) + 14 : 0
+        } : { stroke: st.stroke, width: st.width, alpha }
       });
     }
     const order = [...this.nodes].sort((a, b) => (a.id === this.centerId) - (b.id === this.centerId));
     for (const n2 of order) {
-      const o2 = this.nodeState.get(n2.id);
-      if (!o2 || o2.opacity < 0.01) continue;
+      const o = this.nodeState.get(n2.id);
+      if (!o || o.opacity < 0.01) continue;
       const look = this.lookOf(n2);
-      const node = { id: n2.id, x: o2.x, y: o2.y, r: o2.visualRadius, hw: look.hw, hh: look.hh, alpha: o2.opacity * (look.alpha ?? 1) };
+      const node = { id: n2.id, x: o.x, y: o.y, r: o.visualRadius, hw: look.hw, hh: look.hh, alpha: o.opacity * (look.alpha ?? 1) };
       node.ops = look.ops ?? nameOps(n2, look, this.labelPlacement.get(n2.id), theme);
       scene.nodes.push(node);
     }
-    for (const c of this.captions) for (const l of captionLines(c)) scene.captions.push({ x: c.x, y: l.y, t: l.t, fill: theme.edgeFamilies?.[c.family]?.stroke ?? ink, alpha: this.captionAlpha?.(c.family) ?? 1 });
+    for (const c of this.captions) for (const l of captionLines(c)) scene.captions.push({ x: c.x, y: l.y, t: l.t, fill: theme.edgeFamilies?.[c.family]?.stroke ?? ink2, alpha: this.captionAlpha?.(c.family) ?? 1 });
     for (const b of this.chipBoxes) {
       scene.chips.push({
         x: b.x,
@@ -4510,11 +4522,16 @@ var Renderer = class {
         size: CHIP_FONT_PX,
         fill: theme.chipFill ?? "#fff",
         stroke: theme.chipStroke ?? "rgba(20,20,30,0.2)",
-        ink: theme.chipInk ?? ink
+        ink: theme.chipInk ?? ink2
       });
     }
     if (fit && scene.nodes.length) {
       const b = this._sceneBounds();
+      for (const e of scene.edges) if (e.labelW) {
+        b.x0 = Math.min(b.x0, e.mx - e.labelW / 2);
+        b.x1 = Math.max(b.x1, e.mx + e.labelW / 2);
+        b.y0 = Math.min(b.y0, e.my - 26);
+      }
       scene.vx = b.x0 - margin + BESIDE;
       scene.vy = b.y0 - margin + 14;
       scene.W = b.x1 - b.x0 + 2 * (margin - BESIDE);
@@ -4623,9 +4640,9 @@ var Controls = class {
    * @param {{zoom:(dir:1|-1)=>void, fit:()=>void, fullscreen:()=>void, back:()=>void}} host
    * @param {{strings:object, zoom?:boolean, fit?:boolean, fullscreen?:boolean, back?:boolean, position?:string}} o
    */
-  constructor(container, host, o2) {
+  constructor(container, host, o) {
     adoptStyles(container);
-    this.o = o2;
+    this.o = o;
     this.el = document.createElement("div");
     this.el.className = "mg-ui mg-controls";
     this.el.setAttribute("role", "group");
@@ -4639,15 +4656,15 @@ var Controls = class {
       this.buttons[key] = b;
       this._name(b, label);
     };
-    const s = o2.strings;
+    const s = o.strings;
     this.el.setAttribute("aria-label", s.view);
-    if (o2.back) add("back", "back", s.back, () => host.back());
-    if (o2.zoom !== false) {
+    if (o.back) add("back", "back", s.back, () => host.back());
+    if (o.zoom !== false) {
       add("in", "plus", s.zoomIn, () => host.zoom(1));
       add("out", "minus", s.zoomOut, () => host.zoom(-1));
     }
-    if (o2.fit !== false) add("fit", "fit", s.fit, () => host.fit());
-    if (o2.fullscreen !== false) add("full", "expand", s.fullscreen, () => host.fullscreen());
+    if (o.fit !== false) add("fit", "fit", s.fit, () => host.fit());
+    if (o.fullscreen !== false) add("full", "expand", s.fullscreen, () => host.fullscreen());
     container.appendChild(this.el);
     this.coarse = typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)")?.matches;
     this.row = false;
@@ -5299,12 +5316,12 @@ function similarity(graph, opts) {
   });
   others.sort((a, b) => b.s - a.s || index.get(a.id) - index.get(b.id));
   const n2 = others.length, step = n2 > 150 && opts.declutter !== false ? Math.PI * (3 - Math.sqrt(5)) : Math.PI * 2 / Math.max(1, n2);
-  others.forEach((o2, i) => {
-    const r = rMin + (1 - o2.s) * (R - rMin);
+  others.forEach((o, i) => {
+    const r = rMin + (1 - o.s) * (R - rMin);
     const ang = startAngle + i * step;
-    out.set(o2.id, { x: cx + r * sx * Math.cos(ang), y: cy + r * sy * Math.sin(ang) });
-    out.radius.set(o2.id, r);
-    out.score.set(o2.id, o2.s);
+    out.set(o.id, { x: cx + r * sx * Math.cos(ang), y: cy + r * sy * Math.sin(ang) });
+    out.radius.set(o.id, r);
+    out.score.set(o.id, o.s);
   });
   return out;
 }
@@ -5343,8 +5360,8 @@ var Block = class {
     return d === Infinity ? 0 : d;
   }
 };
-function arrange2(kin, o2) {
-  const { m, center, up, down, opened } = o2;
+function arrange2(kin, o) {
+  const { m, center, up, down, opened } = o;
   const hw = m.w / 2, step = m.w + m.couple;
   const taken = /* @__PURE__ */ new Set();
   const unions = [];
@@ -5439,7 +5456,7 @@ function arrange2(kin, o2) {
       }
       const others = kin.families(p).filter((f2) => !f2.kids.includes(id) && !ps.includes(f2.partner));
       const hidden = free([...new Set(others.flatMap((f2) => [f2.partner, ...f2.kids]))]);
-      const wide = isOpen(`partners:${p}`, gen === 0 && o2.siblings);
+      const wide = isOpen(`partners:${p}`, gen === 0 && o.siblings);
       toggle("partners", p, wide ? [] : hidden, wide, { s });
       if (wide) for (const f2 of others) outside.push({ marriage: f2, of: p, s, gen: row });
     });
@@ -5452,7 +5469,7 @@ function arrange2(kin, o2) {
   if (trunk) {
     all.absorb(trunk, 0);
     const sibs = free(kin.siblings(center));
-    const shown = isOpen(`siblings:${center}`, o2.siblings);
+    const shown = isOpen(`siblings:${center}`, o.siblings);
     toggle("siblings", center, shown ? [] : sibs, shown);
     if (shown) {
       const order = kin.eldestFirst([center, ...sibs]), at = order.indexOf(center);
@@ -5731,9 +5748,9 @@ function registerLayout(name, fn) {
 }
 
 // src/layouts/declutter.js
-function declutter(targets, shapes, o2) {
-  const cx = o2.cx ?? o2.W / 2, cy = o2.cy ?? o2.H / 2, gap = o2.gap ?? 8, margin = o2.margin ?? 8;
-  const rounds = o2.rounds ?? 40, maxGrow = o2.maxGrow ?? 2.4;
+function declutter(targets, shapes, o) {
+  const cx = o.cx ?? o.W / 2, cy = o.cy ?? o.H / 2, gap = o.gap ?? 8, margin = o.margin ?? 8;
+  const rounds = o.rounds ?? 40, maxGrow = o.maxGrow ?? 2.4;
   const items = [];
   for (const [id, s] of shapes) {
     const p = targets.get(id);
@@ -5763,7 +5780,7 @@ function declutter(targets, shapes, o2) {
     near = crowd ? found : Float64Array.from(found).sort();
     drift = 0;
   };
-  const need = items.reduce((s, a) => s + (2 * a.hw + gap) * (2 * a.hh + gap) * (a.rr >= a.hh ? 0.8 : 1), 0) / (0.6 * o2.W * o2.H);
+  const need = items.reduce((s, a) => s + (2 * a.hw + gap) * (2 * a.hh + gap) * (a.rr >= a.hh ? 0.8 : 1), 0) / (0.6 * o.W * o.H);
   let grow = Math.max(1, Math.min(maxGrow, Math.sqrt(need)));
   if (grow > 1) {
     for (const a of items) if (!a.fixed) {
@@ -5772,7 +5789,7 @@ function declutter(targets, shapes, o2) {
     }
   }
   for (let pass = 1; ; pass++) {
-    const bx = o2.W / 2 * grow - margin, by = o2.H / 2 * grow - margin;
+    const bx = o.W / 2 * grow - margin, by = o.H / 2 * grow - margin;
     let moved = true;
     for (let k = 0; k < rounds && moved; k++) {
       moved = false;
@@ -5811,7 +5828,7 @@ function declutter(targets, shapes, o2) {
         drift = Math.max(drift, Math.abs(a.x - a.x0), Math.abs(a.y - a.y0));
       }
     }
-    if (!moved || grow >= maxGrow || pass === o2.passes) break;
+    if (!moved || grow >= maxGrow || pass === o.passes) break;
     grow *= 1.08;
     for (const a of items) {
       if (a.fixed) continue;
@@ -5823,8 +5840,8 @@ function declutter(targets, shapes, o2) {
   for (const a of items) if (!a.fixed) targets.set(a.id, { x: a.x, y: a.y - a.dy });
   return grow;
 }
-function seat(targets, shapes, o2) {
-  const cx = o2.cx ?? o2.W / 2, cy = o2.cy ?? o2.H / 2, gap = o2.gap ?? 3, items = [], fixed = [];
+function seat(targets, shapes, o) {
+  const cx = o.cx ?? o.W / 2, cy = o.cy ?? o.H / 2, gap = o.gap ?? 3, items = [], fixed = [];
   let hw = 0, hh = 0, area = 0, round = true;
   for (const [id, s] of shapes) {
     const p = targets.get(id);
@@ -5843,11 +5860,11 @@ function seat(targets, shapes, o2) {
   if (!items.length) return;
   const dx = 2 * hw + gap, dy = (2 * hh + gap) * (round ? Math.sqrt(3) / 2 : 1), alike2 = items.length * dx * dy < 1.6 * area;
   const need = (alike2 ? items.length * dx * dy / 0.9 : area / 0.85) + fixed.reduce((s, f2) => s + 4 * (f2.hw + hw) * (f2.hh + hh), 0);
-  const grow = Math.max(1, Math.sqrt(need / (Math.PI / 4 * o2.W * o2.H)));
+  const grow = Math.max(1, Math.sqrt(need / (Math.PI / 4 * o.W * o.H)));
   for (const a of items) {
     a.x = cx + (a.x - cx) * grow;
     a.y = cy + (a.y - cy) * grow;
-    a.far = Math.round(Math.hypot((a.x - cx) * (o2.H / o2.W), a.y - cy) / dy);
+    a.far = Math.round(Math.hypot((a.x - cx) * (o.H / o.W), a.y - cy) / dy);
     a.turn = Math.atan2(a.y - cy, a.x - cx);
   }
   items.sort((a, b) => a.turn - b.turn);
@@ -5945,7 +5962,7 @@ function findRoom(targets, shapes, ids, { near, gap = 8 } = {}) {
     if (!shapes.has(id) || !targets.has(id)) continue;
     const s = at(id), to = near ?? s;
     const free = (x, y) => {
-      for (const o2 of taken) if (Math.abs(o2.x - x) < o2.hw + s.hw + gap && Math.abs(o2.y - y) < o2.hh + s.hh + gap && gapBetween(o2, { ...s, x, y }) < gap) return false;
+      for (const o of taken) if (Math.abs(o.x - x) < o.hw + s.hw + gap && Math.abs(o.y - y) < o.hh + s.hh + gap && gapBetween(o, { ...s, x, y }) < gap) return false;
       return true;
     };
     let best = free(s.x, s.y) ? s : null;
@@ -5968,9 +5985,9 @@ function findRoom(targets, shapes, ids, { near, gap = 8 } = {}) {
     taken.push(s);
   }
 }
-function spreadRows(targets, shapes, layers, o2) {
-  const along = o2.axis ?? "x", across = along === "x" ? "y" : "x";
-  const half = (s, d) => d === "x" ? s.hw : s.hh, gap = o2.gap ?? 14;
+function spreadRows(targets, shapes, layers, o) {
+  const along = o.axis ?? "x", across = along === "x" ? "y" : "x";
+  const half = (s, d) => d === "x" ? s.hw : s.hh, gap = o.gap ?? 14;
   const rows = /* @__PURE__ */ new Map();
   for (const [id, l] of layers) if (shapes.has(id) && targets.has(id)) {
     if (!rows.has(l)) rows.set(l, []);
@@ -5990,13 +6007,13 @@ function spreadRows(targets, shapes, layers, o2) {
   for (let i = 1; i < list.length; i++) {
     const thick = (row) => Math.max(...row.map((id) => half(shapes.get(id), across)));
     const y0 = targets.get(list[i - 1][0])[across], y1 = targets.get(list[i][0])[across] + push2;
-    const need = thick(list[i - 1]) + thick(list[i]) + (o2.rowGap ?? 34);
+    const need = thick(list[i - 1]) + thick(list[i]) + (o.rowGap ?? 34);
     if (y1 - y0 < need) push2 += need - (y1 - y0);
     if (push2) for (const id of list[i]) targets.set(id, { ...targets.get(id), [across]: targets.get(id)[across] + push2 });
   }
 }
-function placeCaptions(sectors2, targets, shapes, o2) {
-  const placed = [...o2.placed ?? []], had = placed.length, { window: w, buttons } = o2;
+function placeCaptions(sectors2, targets, shapes, o) {
+  const placed = [...o.placed ?? []], had = placed.length, { window: w, buttons } = o;
   const hidden = (at) => !!w && (gapBetween(at, buttons) < 2 || Math.abs(at.x - w.x) > w.hw - at.hw || Math.abs(at.y - w.y) > w.hh - at.hh);
   const solid = [...shapes].map(([id, s]) => {
     const p = targets.get(id);
@@ -6005,21 +6022,21 @@ function placeCaptions(sectors2, targets, shapes, o2) {
   const all = [...solid, ...placed];
   let x0 = Math.min(...all.map((s) => s.x - s.hw)), x1 = Math.max(...all.map((s) => s.x + s.hw));
   let y0 = Math.min(...all.map((s) => s.y - s.hh)), y1 = Math.max(...all.map((s) => s.y + s.hh));
-  const size = (w2, h) => Math.min((o2.W ?? 1) / w2, (o2.H ?? 1) / h), ends = /* @__PURE__ */ new Map();
-  for (const e of o2.edges ?? []) for (const [a, b] of [[e.from, e.to], [e.to, e.from]]) {
+  const size = (w2, h) => Math.min((o.W ?? 1) / w2, (o.H ?? 1) / h), ends = /* @__PURE__ */ new Map();
+  for (const e of o.edges ?? []) for (const [a, b] of [[e.from, e.to], [e.to, e.from]]) {
     const p = targets.get(b);
     if (p) {
       if (!ends.has(a)) ends.set(a, []);
       ends.get(a).push(p);
     }
   }
-  const far = (p) => Math.hypot((p.x - o2.cx) / o2.sx, (p.y - o2.cy) / o2.sy);
-  const list = sectors2.map((sec) => ({ sec, c: o2.text(sec.family), own: solid.filter((s) => o2.familyOf(s.id) === sec.family) })).filter((x) => x.c && x.own.length).sort((a, b) => a.own.length - b.own.length);
+  const far = (p) => Math.hypot((p.x - o.cx) / o.sx, (p.y - o.cy) / o.sy);
+  const list = sectors2.map((sec) => ({ sec, c: o.text(sec.family), own: solid.filter((s) => o.familyOf(s.id) === sec.family) })).filter((x) => x.c && x.own.length).sort((a, b) => a.own.length - b.own.length);
   for (const { sec, c, own } of list) {
     const lines = c.lines ?? [c.t], hw = c.w / 2, hh = 1.5 + 6.5 * lines.length, max = Math.max(...own.map(far));
     let best = null;
     for (const s of own) {
-      const d = Math.hypot(s.x - o2.cx, s.y - o2.cy) || 1, ux = (s.x - o2.cx) / d, uy = (s.y - o2.cy) / d;
+      const d = Math.hypot(s.x - o.cx, s.y - o.cy) || 1, ux = (s.x - o.cx) / d, uy = (s.y - o.cy) / d;
       const spots = [];
       for (const v of [-1, 1]) for (const f2 of [0, 0.5, -0.5, 1, -1]) spots.push({ x: s.x + f2 * hw, y: s.y + v * (s.hh + hh + 3), out: v * uy, shift: Math.abs(f2) });
       for (const v of [-1, 1]) spots.push({ x: s.x + v * (s.hw + hw + 7), y: s.y, out: v * ux, shift: 0 });
@@ -6116,6 +6133,8 @@ function defaultDescribeEdge(edge, ctx = {}) {
   }
   const label = String(edge.label ?? "").trim() || null, rel = label ?? edge.family ?? edge.type, words = label ?? String(rel).replace(/[-_]/g, " ");
   if (rel == null) return (s.related ?? EN3.related)(other) + tail;
+  const mine = ctx.node && nameOf(ctx.node);
+  if (label && other && mine && label.includes(mine) && (mine !== other && mine.includes(other) ? label.split(mine).join(" ") : label).includes(other)) return label + tail;
   if (other && edge.directed !== false && rel !== edge.family && edge.to === ctx.node?.id && edge.from !== edge.to) return `${other} ${words} ${nameOf(ctx.node)}${tail}`;
   return (other ? `${words} ${other}` : words) + tail;
 }
@@ -6773,11 +6792,11 @@ var MondoGraph = class {
    * @param {string} id
    * @param {{push?:boolean, reason?:string}} [o]
    */
-  async setCenter(id, o2 = {}) {
+  async setCenter(id, o = {}) {
     id = String(id);
     const seq = ++this._setCenterSeq;
     const prev = this._centerId;
-    if (o2.push !== false && prev != null && prev !== id) this._history.push(prev);
+    if (o.push !== false && prev != null && prev !== id) this._history.push(prev);
     this._centerId = id;
     if (this._opts.getNeighbors) {
       const r = this._renderer;
@@ -6809,22 +6828,22 @@ var MondoGraph = class {
     this._sectorExtra = {};
     if (this._selectedId !== id) this._setSelected(null);
     this._relayout({ announce: true, view: "home" });
-    this._afterCenter(o2.reason ?? "api");
+    this._afterCenter(o.reason ?? "api");
   }
   /** Replace the whole graph (for callers that fetch themselves) and centre on `centerId`. */
-  setData(data, centerId, o2 = {}) {
+  setData(data, centerId, o = {}) {
     const known = this._nodeById;
     this._replaceData(data);
     this._keepOpened(known);
     const id = centerId != null ? String(centerId) : this._centerId ?? this._all.nodes[0]?.id ?? null;
     const prev = this._centerId;
-    if (o2.push !== false && prev != null && id != null && prev !== id) this._history.push(prev);
+    if (o.push !== false && prev != null && id != null && prev !== id) this._history.push(prev);
     this._centerId = id;
     this._sectorExtra = {};
     if (this._selectedId && !this._nodeById.has(this._selectedId)) this._setSelected(null);
     this.refreshTheme({ quiet: true });
     this._relayout({ announce: prev !== id, view: prev !== id ? "home" : "follow" });
-    if (prev !== this._centerId) this._afterCenter(o2.reason ?? "data");
+    if (prev !== this._centerId) this._afterCenter(o.reason ?? "data");
   }
   /**
    * Merge more nodes/edges/groups next to `anchorId` without re-centring.
@@ -7099,10 +7118,12 @@ var MondoGraph = class {
   /**
    * Pan (and zoom out if needed) so that a node, or a list of nodes, is on screen and
    * clear of the buttons. `inset` is what covers the graph at its edges, such as an
-   * open drawer: {bottom: 280}. Once that is gone, `reveal(null)` takes the picture back: to
-   * the starting view, if it had that, with whatever has come since; else to where it was, unless
-   * something else has moved it or what was revealed would be out of sight there. Once the
-   * reader has moved it, it stays.
+   * open drawer: {bottom: 280}, or {} for details beside the graph. Once that is gone,
+   * `reveal(null)` takes the picture back: to the starting view, if it had that, with whatever
+   * has come since; else to where it was, unless something else has moved it or what was revealed
+   * would be out of sight there. The same goes for what the page had brought into view before,
+   * without an `inset`; where there is no room for both, what was revealed last comes first.
+   * Once the reader has moved the picture, it stays.
    */
   reveal(id, inset) {
     const r = this._renderer, same = (a, b) => Math.abs(a.scale / b.scale - 1) < 1e-3 && Math.hypot(a.panX - b.panX, a.panY - b.panY) < 0.5;
@@ -7111,15 +7132,15 @@ var MondoGraph = class {
     if (id != null) {
       const from = was?.from ?? r.viewTarget, auto = was?.auto ?? this._viewAuto, ids2 = [id].flat().map(String).filter((x) => this._sceneNodeById.has(x));
       this._reveal(ids2, inset);
-      if (was || !same(from, r.viewTarget)) this._aside = { ...was, ids: ids2, from, auto, to: r.viewTarget, version: this._layoutVersion };
+      if (was || !same(from, r.viewTarget) && (inset || auto && this._fits())) this._aside = { ...was, ids: ids2, kept: inset ? was?.kept : ids2, from, auto, to: r.viewTarget, version: this._layoutVersion };
       return;
     }
     if (!was) return;
-    const ids = was.ids.filter((x) => this._sceneNodeById.has(x)), clear = (list, v) => list.every((x) => this._isClear(x, r.W, r.H, v));
+    const here = (list = []) => list.filter((x) => this._sceneNodeById.has(x)), ids = here(was.ids), kept = here(was.kept), clear = (list, v) => list.every((x) => this._isClear(x, r.W, r.H, v));
     if (was.auto && this._fits()) {
       this._home({ ...this._want, ...was.opened && { opened: true } });
-      for (const list of [ids, [r.focusedId].filter((x) => this._sceneNodeById.has(x))]) if (!clear(list)) this._reveal(list);
-    } else if (clear(ids, was.from)) {
+      for (const list of [kept, ids, here([r.focusedId])]) if (!clear(list)) this._reveal(list);
+    } else if (clear([...kept, ...ids], was.from)) {
       this._viewAuto = was.auto;
       r.animateView(was.from, 300);
       this._syncControls();
@@ -7148,8 +7169,8 @@ var MondoGraph = class {
     return this._full.on;
   }
   /** Vector snapshot (hulls, edges, nodes, labels, chips) as an SVG string. */
-  toSVG(o2 = {}) {
-    return sceneToSVG(this._renderer.snapshotScene(o2));
+  toSVG(o = {}) {
+    return sceneToSVG(this._renderer.snapshotScene(o));
   }
   /** Raster snapshot of the current view as a PNG Blob (`scale` × logical size). */
   toPNG(scale = 2) {
@@ -7182,7 +7203,7 @@ var MondoGraph = class {
     this._layoutVersion++;
     clearTimeout(this._spinnerTimer);
     this._unbindEvents();
-    for (const [q, type, fn, o2] of this._watched) q.removeEventListener?.(type, fn, o2);
+    for (const [q, type, fn, o] of this._watched) q.removeEventListener?.(type, fn, o);
     clearTimeout(this._idleTimer);
     this._full.destroy();
     this._mirror?.destroy();
@@ -7192,10 +7213,10 @@ var MondoGraph = class {
     this._tooltip.destroy();
   }
   // ── Private: setup ───────────────────────────────────────────────────────
-  _watch(target, type, fn, o2) {
+  _watch(target, type, fn, o) {
     if (!target?.addEventListener) return;
-    target.addEventListener(type, fn, o2);
-    this._watched.push([target, type, fn, o2]);
+    target.addEventListener(type, fn, o);
+    this._watched.push([target, type, fn, o]);
   }
   _isDark() {
     return this._scheme === "dark" || this._scheme === "auto" && !!media("(prefers-color-scheme: dark)")?.matches;
@@ -7443,15 +7464,15 @@ var MondoGraph = class {
     } else if (res.layers) {
       spreadRows(this._targets, shapes, res.layers, { axis: this._layoutOpts.direction === "LR" ? "y" : "x", gap: 14, rowGap: 34 });
     } else {
-      const crowd = n2 > 150, o3 = { W: w, H: h, cx: W / 2, cy: H / 2, gap: crowd ? 3 : 8 };
-      if (crowd) seat(this._targets, shapes, o3);
-      else declutter(this._targets, shapes, { ...o3, maxGrow: 2.2 });
+      const crowd = n2 > 150, o2 = { W: w, H: h, cx: W / 2, cy: H / 2, gap: crowd ? 3 : 8 };
+      if (crowd) seat(this._targets, shapes, o2);
+      else declutter(this._targets, shapes, { ...o2, maxGrow: 2.2 });
     }
     const labels = this._layoutOpts.sectorLabels;
     if (!labels || !res.sectors) return;
     const r = this._renderer, textOf = typeof labels === "function" ? labels : (f2) => labels[f2];
     const wide = (t) => r.measure(t, `700 ${CAPTION_PX}px ${this._theme.font}`);
-    const o2 = {
+    const o = {
       W,
       H,
       cx: W / 2,
@@ -7467,8 +7488,8 @@ var MondoGraph = class {
         return { t: String(t), lines, w: Math.max(...lines.map(wide)) };
       }
     };
-    r.captions = placeCaptions(res.sectors, this._targets, shapes, o2);
-    this._headings = { ...o2, first: r.captions };
+    r.captions = placeCaptions(res.sectors, this._targets, shapes, o);
+    this._headings = { ...o, first: r.captions };
   }
   _buildScene(graph) {
     const res = this._layoutResult;
@@ -7505,8 +7526,8 @@ var MondoGraph = class {
       let s = r.springNodes.get(n2.id);
       if (!s) {
         const calm = !!this._layoutResult.cards;
-        const o2 = origin ?? (calm ? t : { x: cx, y: cy }), j = calm ? { dx: 0, dy: 0 } : jitter(n2.id, 40);
-        s = createSpringNode(o2.x + j.dx, o2.y + j.dy, 0);
+        const o = origin ?? (calm ? t : { x: cx, y: cy }), j = calm ? { dx: 0, dy: 0 } : jitter(n2.id, 40);
+        s = createSpringNode(o.x + j.dx, o.y + j.dy, 0);
         r.springNodes.set(n2.id, s);
       }
       s.targetX = t.x;
@@ -7586,7 +7607,7 @@ var MondoGraph = class {
   _fitFor(box, whole, opened, heads, tight) {
     const { W, H } = this._renderer.containerSize, small = W < 560 || H < 460, wall = Math.min(W, H * 1.7) >= 1700;
     const cards = !!this._layoutResult.cards, p = small ? 10 : 18, pad = { l: p, t: p, r: p, b: p };
-    const o2 = {
+    const o = {
       W,
       H,
       pad,
@@ -7597,23 +7618,23 @@ var MondoGraph = class {
       // what does not fit anyway need not be tiny
     };
     const c = this._controls?.box(W, H), free = (v2) => !c || !this._covers(v2, c, null, heads), larger = (x, y) => y.scale - x.scale;
-    const v = fitTo(box, o2);
+    const v = fitTo(box, o);
     if (v.whole && free(v)) return v;
-    const less = small ? opened ? 0.75 : cards || tight ? 0.83 : 0.88 : 0.92, part = o2.part ?? o2.min;
+    const less = small ? opened ? 0.75 : cards || tight ? 0.83 : 0.88 : 0.92, part = o.part ?? o.min;
     const beside = c ? [{ [c.left ? "l" : "r"]: c.w }, { [c.top ? "t" : "b"]: c.h }].map((side2) => ({ ...pad, ...side2 })) : [];
     const roomy = beside.filter((q) => H - q.t - q.b >= H / 2 && W - q.l - q.r >= W / 2);
-    const all = [pad, ...roomy].map((q) => fitTo(box, { ...o2, min: o2.min * less, pad: q })).filter((x) => x.whole).sort(larger);
+    const all = [pad, ...roomy].map((q) => fitTo(box, { ...o, min: o.min * less, pad: q })).filter((x) => x.whole).sort(larger);
     const side = all.find(free);
-    for (let max = cards ? 0 : all[0]?.scale; max > (side?.scale ?? o2.min * less); max *= 0.98) {
-      const at = nudge(fitTo(box, { ...o2, min: 0, max }), box, o2, free);
+    for (let max = cards ? 0 : all[0]?.scale; max > (side?.scale ?? o.min * less); max *= 0.98) {
+      const at = nudge(fitTo(box, { ...o, min: 0, max }), box, o, free);
       if (at) return at;
     }
     if (all.length) return side ?? { ...v.whole ? v : all[0], covered: true };
     if (free(v)) return v;
     const room = (q, i) => i ? (H - q.t - q.b) / (box.y1 - box.y0) : (W - q.l - q.r) / (box.x1 - box.x0);
-    const views = beside.map((q, i) => ({ ...o2, pad: q, part: Math.min(part, room(q, i)) })).filter((x) => x.part >= part * 0.9).map((x) => fitTo(box, x)).sort(larger);
+    const views = beside.map((q, i) => ({ ...o, pad: q, part: Math.min(part, room(q, i)) })).filter((x) => x.part >= part * 0.9).map((x) => fitTo(box, x)).sort(larger);
     const most = roomy.filter((q) => H - q.t - q.b >= H * 0.6);
-    return [...views, ...most.map((q) => fitTo(box, { ...o2, pad: q }))].find(free) ?? v;
+    return [...views, ...most.map((q) => fitTo(box, { ...o, pad: q }))].find(free) ?? v;
   }
   /**
    * The view to start with. A heading that the view buttons would hide, or that would lie outside the
@@ -7639,7 +7660,7 @@ var MondoGraph = class {
       const b = this._bounds(null, "names"), { scale: s, panX, panY } = v;
       const clear = b.x0 * s + panX >= 0 && b.y0 * s + panY >= 0 && b.x1 * s + panX <= W && b.y1 * s + panY <= H && !this._covers(v, c);
       const rest = [...less, ...head ? ["names"] : []];
-      v = clear ? { ...v, clear } : first(rest) ?? first(rest, void 0, true) ?? v;
+      v = clear ? { ...v, clear } : first(rest) ?? first(rest.length ? rest : ["all"], void 0, true) ?? v;
     }
     if (!head) return v;
     const seen = ({ scale, panX, panY }) => {
@@ -7848,9 +7869,9 @@ var MondoGraph = class {
     let widest = 0;
     for (let at = left.pop(); left.length; ) {
       let next = 0;
-      left.forEach((o2, i) => {
-        o2.d = Math.min(o2.d, Math.max((Math.abs(o2.x - at.x) - o2.hw - at.hw) / w, (Math.abs(o2.y - at.y) - o2.hh - at.hh) / h));
-        if (o2.d < left[next].d) next = i;
+      left.forEach((o, i) => {
+        o.d = Math.min(o.d, Math.max((Math.abs(o.x - at.x) - o.hw - at.hw) / w, (Math.abs(o.y - at.y) - o.hh - at.hh) / h));
+        if (o.d < left[next].d) next = i;
       });
       at = left[next];
       left[next] = left[left.length - 1];
@@ -8117,8 +8138,8 @@ var MondoGraph = class {
     }
     const out = [...seen.values()];
     if (t0) {
-      const ang = (o2) => {
-        const t = this._targets.get(o2.id);
+      const ang = (o) => {
+        const t = this._targets.get(o.id);
         if (!t) return 0;
         let a = Math.atan2(t.y - t0.y, t.x - t0.x) + Math.PI / 2;
         if (a < 0) a += Math.PI * 2;
@@ -8249,11 +8270,11 @@ var MondoGraph = class {
     const at = { x, y, hw: 0, hh: 0, rr: 0 };
     let near = null, nearD = Infinity;
     for (let i = this._scene.nodes.length - 1; i >= 0; i--) {
-      const n2 = this._scene.nodes[i], o2 = r.nodeState.get(n2.id);
-      if (!o2 || o2.opacity < 0.2) continue;
-      const pad = Math.max((touch ? 8 : 2) * k, (touch ? 22 : 11) * k - Math.min(o2.hw, o2.hh));
-      if (Math.abs(x - o2.x) > o2.hw + pad || Math.abs(y - o2.y) > o2.hh + pad || this._faded.has(n2.id)) continue;
-      const d = gapBetween(at, o2);
+      const n2 = this._scene.nodes[i], o = r.nodeState.get(n2.id);
+      if (!o || o.opacity < 0.2) continue;
+      const pad = Math.max((touch ? 8 : 2) * k, (touch ? 22 : 11) * k - Math.min(o.hw, o.hh));
+      if (Math.abs(x - o.x) > o.hw + pad || Math.abs(y - o.y) > o.hh + pad || this._faded.has(n2.id)) continue;
+      const d = gapBetween(at, o);
       if (d <= (n2.type === "stub" ? (touch ? 9 : 3) * k : 0)) return { kind: "node", id: n2.id };
       if (d <= pad && d < nearD) {
         near = n2.id;
@@ -8290,9 +8311,9 @@ var MondoGraph = class {
     const pts = /* @__PURE__ */ new Map();
     let press = null, pinch = null, dragged = false, clicks = [], last = null, hints = 0;
     this._bound = [];
-    const on = (type, fn, o2) => {
-      canvas.addEventListener(type, fn, o2);
-      this._bound.push([type, fn, o2]);
+    const on = (type, fn, o) => {
+      canvas.addEventListener(type, fn, o);
+      this._bound.push([type, fn, o]);
     };
     const interact = (ms) => {
       r.interacting = true;
@@ -8501,7 +8522,7 @@ var MondoGraph = class {
   }
   _unbindEvents() {
     this._dead = true;
-    for (const [type, fn, o2] of this._bound) this._renderer.canvas.removeEventListener(type, fn, o2);
+    for (const [type, fn, o] of this._bound) this._renderer.canvas.removeEventListener(type, fn, o);
   }
 };
 function percentFormat(locale) {

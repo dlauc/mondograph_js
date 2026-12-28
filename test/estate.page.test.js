@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { openPage } from './helpers/page.js';
 import { heirs, owners } from '../examples/estate/data.js';
 
-const { $, rest, isOpen, close, text, press, click } = openPage(390, 480, { sheet: 300 });
+const { $, rest, isOpen, close, text, press, click, tell } = openPage(390, 480, { sheet: 300 });
 await import('../examples/estate/main.js');
 await rest();
 const at = (id) => { const g = window.graph, p = g.positionOf(id); return g.toScreen(p.x, p.y); };
@@ -32,4 +32,10 @@ test('the parcel page: two languages, and possible heirs only when they are aske
   assert.ok(shown() > 0);
   $('#legend').onchange({ target: { checked: false } }); await rest();
   assert.equal(shown(), 0);
+});
+
+test('the parcel page: back on it, the controls say what is shown, whatever the browser has filled in', async () => {
+  $('#centre').value = 'p3'; $('#heirs').checked = true;
+  await tell('pageshow');
+  assert.deepEqual([$('#centre').value, $('#heirs').checked], [window.graph.centerId, false]);
 });

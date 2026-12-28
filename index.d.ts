@@ -401,7 +401,7 @@ export interface PerfOptions {
 /**
  * Interface texts; functions receive counts and names. See LOCALES.en for all of them. One more is
  * `language(code)`: the word for a language ('hrv' → "Croatian"). By default, and where yours returns
- * nothing, it is the browser's in `locale`.
+ * nothing, it is the browser's in `locale`, or its English one.
  */
 export type Strings = Record<string, string | ((...args: any[]) => string)>;
 /** The built-in languages: 'en' and 'hr'. */
@@ -593,7 +593,8 @@ export class MondoGraph {
   /**
    * Move as little as needed so that a node, or several, is on screen, clear of the buttons and of what covers the graph's edges (px).
    * null: nothing covers it any more. The picture goes back to the starting view, with whatever has come since, or, if the reader
-   * had moved it before, to their view, unless what was revealed would be cut or under the buttons there. If they have moved it since, it stays.
+   * had moved it before, to their view, unless what was revealed, now or before that without an inset, would be cut or under the buttons
+   * there. If they have moved it since, it stays. Pass {} for details that stand beside the graph.
    */
   reveal(id: string | string[] | null, inset?: { left?: number; top?: number; right?: number; bottom?: number }): void;
   panBy(dx: number, dy: number): void;
